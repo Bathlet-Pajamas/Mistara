@@ -179,7 +179,7 @@ function showChanges(before, won) {
   if (!won && allDown()) victory();
 }
 function victory() {
-  setTimeout(() => { play('win'); banner({ title: 'Victory!', sub: 'Great job, team!', fx: 'burst' }); }, 700);
+  setTimeout(() => { if (!S.music || !S.volume) play('win'); banner({ title: 'Victory!', sub: 'Great job, team!', fx: 'burst' }); }, 700);
 }
 
 /* ---------- The math ---------- */

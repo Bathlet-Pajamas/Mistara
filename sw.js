@@ -1,6 +1,6 @@
 /* Uses the newest files when there is internet, and the last saved copy when there isn't. */
 const CACHE = 'mistara-files';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'battle.js', 'summons.js', 'sprites.js', 'font.woff', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'battle.js', 'summons.js', 'music.js', 'sprites.js', 'font.woff', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png',
   ...['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'].map(n => `data/${n}.json`)];
 

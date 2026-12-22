@@ -33,9 +33,10 @@ const btn = (act, label, args = {}, cls = '') =>
   `<button type="button" class="btn ${cls}" data-act="${act}"${Object.entries(args).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${label}</button>`;
 
 /* ---------- Saved game ---------- */
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function newGame() {
   return {
-    version: 1, gil: 50, notes: '', sound: true, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
+    version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
@@ -62,6 +63,30 @@ function fixSave(old) {
 }
 function store() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch { toast("Couldn't save! Make a backup in MENU."); }
+}
+/* Five save slots, next to the game being played (which always saves itself). */
+const SLOTS = [1, 2, 3, 4, 5], slotKey = n => `${SAVE_KEY}-slot-${n}`;
+/** What is in a slot: {at: when, save: the game}, null when empty, or {broken: true}. */
+function readSlot(n) {
+  const text = localStorage.getItem(slotKey(n));
+  if (!text) return null;
+  try { const { at, save } = JSON.parse(text); return { at, save: fixSave(save) }; } catch { return { broken: true }; }
+}
+function writeSlot(n) {
+  try { localStorage.setItem(slotKey(n), JSON.stringify({ at: Date.now(), save: { ...S, before: null } })); } catch { play('no'); return toast("Couldn't save! This device is full."); }
+  play('buy'); render(); toast(`Saved in slot ${n}!`);
+}
+/** Swaps in another game. Undo brings the old one back, and the sound settings stay as they are. */
+function swapGame(next) {
+  const { sound, music, volume } = S;
+  change(() => { S = Object.assign(next, { sound, music, volume, game: newId() }); Object.assign(ui, { stack: [], action: null, tab: 'party' }); });
+}
+function slotRow(n) {
+  const s = readSlot(n), g = s?.save, team = g && Object.keys(g.chars).filter(id => g.chars[id].active);
+  const when = g && new Date(s.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return `<div class="slot${s ? '' : ' empty-slot'}"><div class="slot-top"><b>Slot ${n}</b>${g ? `<small>${when}</small>${gilTag(g.gil)}` : `<small>${s ? "Can't be read" : 'Empty'}</small>`}</div>
+    ${g ? `<div class="slot-team">${team.map(id => `<span>${img(id, ...HERO_ART[id])}<small>${esc(g.chars[id].name)}<br>Level ${g.chars[id].level}</small></span>`).join('') || '<small>Nobody in the party</small>'}</div>` : ''}
+    <div class="row">${btn('saveSlot', 'Save here', { n }, g ? 'small' : 'small green')}${g ? btn('loadSlot', 'Load', { n }, 'small gold') : ''}${s ? btn('clearSlot', 'Delete', { n }, 'small') : ''}</div></div>`;
 }
 /** Every change goes through here, so it can be undone and is always saved. */
 function change(fn) {
@@ -415,14 +440,15 @@ const screens = {
   menu() {
     return `<h2 class="title">${img('book', '#8f4fd0', '#ffd23f', 'icon')}Menu</h2>
       <section class="win pad"><h3>Notes</h3><textarea id="notes" data-change="notes" rows="9" aria-label="Notes" placeholder="Quests, secrets, who said what...">${esc(S.notes)}</textarea></section>
+      <section class="win pad"><h3>Save slots</h3>${SLOTS.map(slotRow).join('')}</section>
       <section class="win pad"><h3>Magic book</h3>${D.spells.map(l => `<details><summary>${orb(l.line)}<b>${l.line}</b><small>${esc(l.note)}</small></summary>
         ${l.spells.map(s => `<p class="spell"><b>${esc(s.name)}</b><span>${s.mp} MP${s.power ? ` &nbsp;${l.kind === 'cure' ? 'heals' : 'damage'} +${s.power}` : ''}</span><small>${esc(s.text)}</small></p>`).join('')}</details>`).join('')}
         ${Object.entries(SUPPORT).map(([n, x]) => `<details><summary>${orb(n)}<b>${n}</b><small>${x.note}</small></summary>${[...Array(x.max)].map((_, i) => `<p>${x.level(i + 1)}</p>`).join('')}<p>Goes in a pair of joined slots, next to a magic.${n === 'Elemental' ? ' In a weapon it adds the energy and MAG ATK to every attack.' : ''}</p></details>`).join('')}
         <h3>Summons</h3>${Object.entries(SUMMONS).map(([n, x]) => `<details><summary>${summonImg(n)}<b>${n}</b><small>${x.element || (n === 'Leviathan' ? 'Water' : 'Pure power')}</small></summary><p class="spell"><b>${x.attack}</b><span>${x.mp} MP &nbsp;damage +${x.power}</span><small>${esc(x.text)}</small></p>${btn('watch', 'Watch', { n }, 'small')}</details>`).join('')}
         <p class="small-text">Summons never miss. A hero can call each one as many times a battle as its level.</p></section>
-      <section class="win pad"><h3>Your save</h3><p class="small-text">The game saves itself on this device. Clearing Chrome's site data erases it, so make a backup now and then.</p>
+      <section class="win pad"><h3>Backup file</h3><p class="small-text">The game you're playing saves itself on this device. Clearing Chrome's site data erases it and all five slots, so make a backup file now and then. A backup holds the game you're playing now.</p>
         <div class="row">${btn('backup', 'Save backup', {}, 'green')}${btn('restore', 'Load backup')}</div>
-        <div class="row"><label class="check"><input type="checkbox" data-change="sound" ${S.sound ? 'checked' : ''}> Sound</label>${btn('newGame', 'New game', {}, 'red')}</div></section>`;
+        <div class="row">${btn('music', 'Music and sound')}${btn('newGame', 'New game', {}, 'red')}</div></section>`;
   },
 };
 const weakTags = e => [['Weak', e.weak], ['Strong', e.strong]].filter(x => x[1]).map(([l, v]) =>
@@ -482,6 +508,14 @@ const sheets = {
         <button type="button" class="chip" aria-pressed="${boss}" data-act="pickLevel" data-v="boss">Bosses</button></div>
       <div class="picker">${list.map(e => `<button type="button" class="win" data-act="addFoe" data-n="${esc(e.name)}">${foeImg({ name: e.name })}<strong>${esc(e.name)}</strong><small>Level ${e.level} &nbsp;${e.hp} HP</small></button>`).join('')}</div>
       <div class="row"><span class="dim">${S.foes.length ? `${S.foes.length} in the battle` : 'Tap to add. Add up to 6.'}</span>${btn('close', 'Done', {}, 'gold')}</div>`];
+  },
+
+  music(s) {
+    return ['Music and sound', `<div class="row spread"><label class="check"><input type="checkbox" data-change="music" ${S.music ? 'checked' : ''}> Music</label><label class="check"><input type="checkbox" data-change="sound" ${S.sound ? 'checked' : ''}> Sound effects</label></div>
+      <label class="volume"><span>Music volume <b id="volumeNow">${S.volume}</b></span><input type="range" min="0" max="100" step="5" data-input="volume" value="${S.volume}" ${S.music ? '' : 'disabled'}></label>
+      <h3>Songs</h3>${Object.entries(SONGS).map(([k, x]) => `<div class="song${S.music && songNow() === k ? ' on' : ''}"><span><b>${x.where}</b><small>${esc(own[k]?.name || x.title)}</small></span>
+        <span class="stepper">${btn('hear', S.music && songNow() === k ? 'Playing' : 'Play', { k }, 'small')}${own[k] ? btn('ownDrop', 'Remove', { k }, 'small') : btn('ownPick', 'My file', { k }, 'small')}</span></div>`).join('')}
+      <p class="small-text">My file swaps a song for one of your own, like an MP3 or MIDI. It stays on this phone and never goes online.</p>`];
   },
 
   places: () => ['Pick a background', `<div class="places">${Object.keys(SCENES).map(n => `<button type="button" data-act="setScene" data-n="${n}" aria-pressed="${n === S.scene}"><img src="${scene(n)}" alt=""><span>${n}</span></button>`).join('')}</div>`],
@@ -607,6 +641,7 @@ let shown = '';
 function render() {
   if (S.foes.length) ui.tab = 'battle'; // a battle keeps you on its page, even after an undo or a restart
   $('#top').innerHTML = `<h1>Mistara Quest</h1><button type="button" class="gilbox" data-act="num" data-key="gil" data-fx="gil" aria-label="Gil: ${S.gil}">${gilTag(S.gil)}</button>
+    <button type="button" class="btn small note${S.music && S.volume ? '' : ' mute'}" data-act="music" aria-label="Music and sound">♪</button>
     <button type="button" class="btn small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>`;
   const screen = $('#screen');
   screen.innerHTML = screens[ui.tab]();
@@ -622,6 +657,7 @@ function render() {
     box.innerHTML = `<div class="sheet-top"><h2>${esc(title)}</h2>${btn('close', '×', {}, 'sq')}</div><div class="sheet-body">${body}</div>`;
     box.scrollTop = y;
   }
+  syncMusic();
 }
 
 /* ---------- What each button does ---------- */
@@ -672,9 +708,9 @@ function battleOver() {
 /** Puts everything back to how it was when the first enemy appeared. Notes and the sound setting stay. */
 function cancelBattle(tab = 'battle') {
   change(() => {
-    const { before, notes, sound, nextId, hitOn, dice } = S;
+    const { before, notes, sound, music, volume, nextId, hitOn, dice } = S;
     battleOver();
-    if (before) S = { ...before, notes, sound, nextId, hitOn, dice };
+    if (before) S = { ...before, notes, sound, music, volume, nextId, hitOn, dice };
     ui.tab = tab;
   });
   play('tap');
@@ -711,9 +747,9 @@ const acts = {
   close() { close(); },
   undo() {
     if (!undo.length) return;
-    const { notes } = S;
-    S = JSON.parse(undo.pop());
-    if (notes) S.notes = notes; // undo never throws away typed notes
+    const { notes, sound, music, volume, game } = S;
+    S = Object.assign(JSON.parse(undo.pop()), { sound, music, volume });
+    if (notes && S.game === game) S.notes = notes; // undo never throws away typed notes
     ui.stack = []; ui.action = null;
     store(); render(); toast('Undone!');
   },
@@ -786,6 +822,10 @@ const acts = {
   socket: d => open('socket', { id: d.id, slot: d.slot, i: +d.i }),
   setSocket(d) { const s = current(); change(() => { const list = S.chars[s.id].sockets[s.slot]; while (list.length < s.i) list.push(''); list[s.i] = d.v; ui.stack.pop(); }); play('tap'); },
 
+  music() { if (current()?.type !== 'music') open('music'); },
+  hear(d) { if (!S.music) { play('no'); return toast('Turn the music on first'); } current().hear = d.k; render(); },
+  ownPick(d) { songFor = d.k; $('#song').click(); },
+  ownDrop: d => dropOwn(d.k),
   places: () => open('places'),
   setScene(d) { change(() => { S.scene = d.n; ui.stack = []; }); play('tap'); $('#screen').scrollTop = 0; },
   pickFoes: () => open('pickFoes'),
@@ -866,7 +906,17 @@ const acts = {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
   restore: () => $('#file').click(),
-  newGame: () => open('confirm', { title: 'Start a new game?', text: 'Levels, gear, gil and notes all go back to the start. You can tap undo right after if you change your mind.', yes: 'Start over', run: () => { change(() => { S = newGame(); ui.stack = []; ui.tab = 'party'; }); } }),
+  saveSlot(d) {
+    if (!localStorage.getItem(slotKey(d.n))) return writeSlot(d.n);
+    open('confirm', { title: `Save over slot ${d.n}?`, text: 'The game that is in this slot now will be gone for good.', yes: 'Save over it', run: () => { ui.stack = []; writeSlot(d.n); } });
+  },
+  loadSlot: d => open('confirm', { title: `Load slot ${d.n}?`, text: "The game you're playing now will be swapped out. If you want to keep it, save it in another slot first.", yes: 'Load it', run: () => {
+    const s = readSlot(d.n);
+    if (!s?.save) { ui.stack = []; render(); play('no'); return toast("That slot can't be loaded"); }
+    swapGame(s.save); play('level'); toast(`Slot ${d.n} loaded!`);
+  } }),
+  clearSlot: d => open('confirm', { title: `Delete slot ${d.n}?`, text: 'The game in this slot will be gone for good.', yes: 'Delete it', run: () => { localStorage.removeItem(slotKey(d.n)); ui.stack = []; render(); toast(`Slot ${d.n} is empty`); } }),
+  newGame: () => open('confirm', { title: 'Start a new game?', text: 'Levels, gear, gil and notes all go back to the start. You can tap undo right after if you change your mind.', yes: 'Start over', run: () => { swapGame(newGame()); } }),
   yes: () => current().run(),
 };
 const toggle = (list, x) => list.includes(x) ? list.splice(list.indexOf(x), 1) : list.push(x);
@@ -880,6 +930,7 @@ const changes = {
   },
   gm(el) { ui.gm = el.checked; render(); },
   hideOut: el => change(() => { S.hideOut = el.checked; }),
+  music(el) { S.music = el.checked; setVolume(S.volume || 50); store(); render(); },
   sound(el) { S.sound = el.checked; store(); play('tap'); },
   stock: el => change(() => {
     if (el.checked && price(el.dataset.n) === null) S.prices[el.dataset.n] = 100;
@@ -896,6 +947,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => changes[e.target.dataset.change]?.(e.target));
 document.addEventListener('input', e => {
+  if (e.target.dataset.input === 'volume') { setVolume(+e.target.value); store(); $('#volumeNow').textContent = S.volume; }
   if (e.target.id === 'notes') { S.notes = e.target.value; store(); }
   if (e.target.id === 'find') { current().find = e.target.value; render(); const f = $('#find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
 });
@@ -906,13 +958,15 @@ document.addEventListener('keydown', e => {
   if (s && 'digits' in s && !e.target.matches('input,textarea') && (/^\d$/.test(e.key) || e.key === 'Backspace')) return acts.key({ k: e.key === 'Backspace' ? '←' : e.key });
   if (e.key === 'Enter' && !e.target.matches('button')) { if (s?.type === 'roll') acts.rolled(); else if (s?.type === 'toHit') acts.hitRolled(); }
 });
+let songFor = '';
+$('#song').addEventListener('change', e => { const file = e.target.files[0]; e.target.value = ''; if (file) setOwn(songFor, file); });
 $('#file').addEventListener('change', async e => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
   try {
     const loaded = fixSave(JSON.parse(await file.text()));
-    change(() => { S = loaded; ui.stack = []; ui.action = null; });
+    swapGame(loaded);
     toast('Backup loaded!');
   } catch { play('no'); toast("That isn't a Mistara backup file"); }
 });
@@ -947,6 +1001,7 @@ addEventListener('popstate', () => {
     S = newGame();
   }
   store();
+  await loadOwn();
   render();
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
