@@ -1,0 +1,790 @@
+'use strict';
+const SAVE_KEY = 'mistara-save';
+const FILES = ['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'];
+const STATUS = {
+  Poison: ['#b06bff', 'Loses HP every turn'], Stun: ['#ffd23f', 'Skips a turn'], Sleep: ['#7fa4ff', 'Zzz... until hit'],
+  Blind: ['#8d93b5', 'PHY attacks do half'], Silence: ['#ff9ad5', "Can't cast spells"], Frog: ['#52c94f', 'Ribbit!'],
+};
+const ELEMENT = { Lightning: '#ffd23f', Fire: '#ff6a2b', Ice: '#7fdcff', Wind: '#7dffb0', Earth: '#d99a55' };
+const ORB = { ...ELEMENT, Cure: '#4be38a', Heal: '#ff9ad5', Regrow: '#b6e05c', Resurrect: '#ffffff' };
+const HERO = { hero: '#ffd23f', tifa: '#ff5d6e', barret: '#58cf6b', aeris: '#ff9ad5' };
+const HERO_ART = { hero: ['#3d6bff', '#ffd23f'], tifa: ['#ffffff', '#ff4f5e'], barret: ['#4f9a55', '#ffd23f'], aeris: ['#ff86b8', '#ff4f5e'] };
+const GEAR_ICON = { hero: 'sword', tifa: 'glove', barret: 'gun', aeris: 'rod' };
+const MODS = ['PHY ATK', 'MAG ATK', 'PHY DEF', 'MAG DEF'];
+const MAX_LEVEL = 15, START_GEAR_SELL = 5;
+
+const D = {};             // game data from the data folder
+const byName = {};        // every item, weapon and armor
+const foes = {};          // every enemy and boss
+let S;                    // the saved game
+const undo = [];
+const ui = { tab: 'party', stack: [], shop: 'buy', cat: 'item', bag: 'item', who: 'all', pick: 1, gm: false, heroTab: 'stats', action: null, tools: false };
+
+const $ = s => document.querySelector(s);
+const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const img = (name, a, c, cls = '') => `<img class="px ${cls}" src="${pixels(name, a, c)}" alt="">`;
+const btn = (act, label, args = {}, cls = '') =>
+  `<button type="button" class="btn ${cls}" data-act="${act}"${Object.entries(args).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${label}</button>`;
+
+/* ---------- Saved game ---------- */
+function newGame() {
+  return {
+    version: 1, gil: 50, notes: '', sound: true, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, before: null, nextId: 1, turn: { key: null, round: 1, acts: 0 },
+    bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
+    stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
+      x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
+    chars: Object.fromEntries(D.characters.map((c, i) => [c.id, {
+      name: c.name, active: i < 3, level: 1, hp: c.levels[0].hp, mp: c.levels[0].mp, addHp: 0, addMp: 0, addMods: [0, 0, 0, 0],
+      weapon: c.weapon, armor: c.armor, magic: {}, skills: [], status: [], boosts: [], regrow: 0, sockets: { weapon: [], armor: [] },
+    }])),
+  };
+}
+/** Old saves and backups get any newer fields filled in. */
+function fixSave(old) {
+  if (!old || typeof old !== 'object' || !old.chars || typeof old.bag !== 'object') throw new Error('Not a save file');
+  const base = newGame();
+  const out = { ...base, ...old, chars: {} };
+  for (const id in base.chars) out.chars[id] = { ...base.chars[id], ...old.chars[id] };
+  out.foes = (old.foes || []).filter(f => foes[f.name]).map(f => ({ boosts: [], ...f }));
+  out.before = old.before ? fixSave(old.before) : null;
+  for (const c of Object.values(out.chars)) {
+    if (!byName[c.weapon]) c.weapon = '';
+    if (!byName[c.armor]) c.armor = '';
+  }
+  return out;
+}
+function store() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch { toast("Couldn't save! Make a backup in MENU."); }
+}
+/** Every change goes through here, so it can be undone and is always saved. */
+function change(fn) {
+  undo.push(JSON.stringify(S));
+  if (undo.length > 40) undo.shift();
+  const result = fn();
+  store();
+  render();
+  return result;
+}
+
+/* ---------- Numbers ---------- */
+const base = id => D.characters.find(c => c.id === id).levels[S.chars[id].level - 1];
+const maxHp = id => Math.max(1, base(id).hp + S.chars[id].addHp);
+const maxMp = id => Math.max(0, base(id).mp + S.chars[id].addMp);
+function mods(id, weapon = S.chars[id].weapon, armor = S.chars[id].armor) {
+  const w = byName[weapon] || {}, a = byName[armor] || {}, b = base(id).mods, add = S.chars[id].addMods;
+  return [b[0] + add[0] + (w.phy || 0), b[1] + add[1] + (w.mag || 0), b[2] + add[2] + (a.phy || 0), b[3] + add[3] + (a.mag || 0)];
+}
+const signed = n => (n < 0 ? '' : '+') + n;
+const price = n => S.prices[n] ?? byName[n].cost;
+function sellPrice(n) {
+  const p = price(n);
+  return p === null ? 0 : p === 0 ? START_GEAR_SELL : Math.max(1, Math.floor(p / 2));
+}
+const have = n => S.bag[n] || 0;
+function addBag(n, qty) {
+  const left = clamp(have(n) + qty, 0, 999);
+  if (left) S.bag[n] = left; else delete S.bag[n];
+}
+const active = () => Object.keys(S.chars).filter(id => S.chars[id].active);
+const foe = uid => S.foes.find(f => f.uid === +uid);
+const loot = () => S.loot ?? S.foes.reduce((n, f) => n + foes[f.name].gil, 0);
+const spellsOf = id => D.spells.flatMap(l => l.spells.slice(0, S.chars[id].magic[l.line] || 0).map(s => ({ ...s, line: l.line, kind: l.kind })));
+
+/** One place that knows how to read and write each number the keypad can change. */
+function target(key) {
+  const [kind, id] = key.split('|');
+  const c = S.chars[id];
+  if (kind === 'hp') return { title: `${c.name}'s HP`, get: () => c.hp, set: v => c.hp = v, max: maxHp(id), ops: ['hurt', 'heal', 'set', 'full'] };
+  if (kind === 'mp') return { title: `${c.name}'s MP`, get: () => c.mp, set: v => c.mp = v, max: maxMp(id), ops: ['spend', 'restore', 'set', 'full'] };
+  if (kind === 'maxhp') return { title: `${c.name}'s max HP`, get: () => maxHp(id), set: v => c.addHp = v - base(id).hp, ops: ['set'] };
+  if (kind === 'maxmp') return { title: `${c.name}'s max MP`, get: () => maxMp(id), set: v => c.addMp = v - base(id).mp, ops: ['set'] };
+  if (kind === 'gil') return { title: 'Gil', get: () => S.gil, set: v => S.gil = v, ops: ['spend', 'add', 'set'] };
+  if (kind === 'loot') return { title: 'Gil from this battle', get: loot, set: v => S.loot = v, ops: ['set'] };
+  if (kind === 'bag') return { title: id, get: () => have(id), set: v => addBag(id, v - have(id)), ops: ['remove', 'add', 'set'] };
+  if (kind === 'price') return { title: `Price of ${id}`, get: () => price(id) ?? 0, set: v => S.prices[id] = v, ops: ['set'] };
+  if (kind === 'foe') { const f = foe(id); return { title: `${f.label}`, get: () => f.hp, set: v => f.hp = v, max: f.max, ops: ['hurt', 'heal', 'set', 'full'] }; }
+  if (kind === 'foemax') { const f = foe(id); return { title: `${f.label}'s max HP`, get: () => f.max, set: v => { f.max = Math.max(1, v); f.hp = Math.min(f.hp, f.max); }, ops: ['set'] }; }
+}
+const OPS = {
+  hurt: ['Hurt', 'red', -1], heal: ['Heal', 'green', 1], spend: ['Spend', 'red', -1], restore: ['Restore', 'green', 1],
+  add: ['Add', 'green', 1], remove: ['Remove', 'red', -1], set: ['Set to', 'gold', 0], full: ['Fill up', '', 0],
+};
+
+/* ---------- Sound (little beeps made by the phone, no files) ---------- */
+let audio;
+const TUNES = {
+  tap: [[660, .04]], buy: [[988, .07], [1319, .16]], sell: [[784, .06], [988, .06], [1175, .12]], hurt: [[190, .07], [120, .12]],
+  heal: [[523, .07], [659, .07], [784, .07], [1047, .14]], magic: [[392, .05], [587, .05], [880, .05], [1175, .05], [1568, .15]],
+  no: [[180, .1], [150, .16]], sense: [[880, .08], [1109, .08], [880, .14]],
+  level: [[392, .1], [523, .1], [659, .1], [784, .22], [659, .1], [784, .42]],
+  win: [[587, .09], [587, .09], [587, .09], [784, .3], [698, .18], [784, .18], [880, .5]],
+};
+function play(name) {
+  if (!S?.sound) return;
+  try {
+    audio ??= new AudioContext();
+    audio.resume();
+    let t = audio.currentTime + .01;
+    for (const [freq, len] of TUNES[name]) {
+      const osc = audio.createOscillator(), vol = audio.createGain();
+      osc.type = name === 'hurt' ? 'sawtooth' : 'square';
+      osc.frequency.value = freq;
+      vol.gain.setValueAtTime(.06, t);
+      vol.gain.exponentialRampToValueAtTime(.001, t + len);
+      osc.connect(vol).connect(audio.destination);
+      osc.start(t); osc.stop(t + len);
+      t += len * .92;
+    }
+  } catch { /* no sound on this device */ }
+}
+
+/* ---------- Effects ---------- */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function float(key, text, cls) {
+  const el = [...document.querySelectorAll('[data-fx]')].find(e => e.dataset.fx === key);
+  if (!el) return;
+  const box = el.getBoundingClientRect(), n = document.createElement('b');
+  n.className = `float ${cls}`;
+  n.textContent = text;
+  n.style.left = `${box.left + box.width / 2}px`;
+  n.style.top = `${clamp(box.top + box.height / 2, 60, innerHeight - 40)}px`;
+  $('#fx').append(n);
+  setTimeout(() => n.remove(), 1200);
+  el.classList.add(cls === 'red' ? 'shake' : 'glow');
+  setTimeout(() => el.classList.remove('shake', 'glow'), 600);
+}
+function toast(text) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const n = document.createElement('div');
+  n.className = 'toast win';
+  n.textContent = text;
+  $('#fx').append(n);
+  setTimeout(() => n.remove(), 2200);
+}
+/** Big announcement across the screen. Tap to close early. */
+function banner({ title, sub = '', color = '#ffd23f', art = '', fx = 'burst', extra = '', time = 2000 }) {
+  document.querySelectorAll('.banner').forEach(b => b.remove());
+  const n = document.createElement('div');
+  n.className = 'banner';
+  n.style.setProperty('--c', color);
+  n.innerHTML = `<div class="sparks"></div><div class="banner-box">${art}<h2>${esc(title)}</h2>${sub ? `<p>${esc(sub)}</p>` : ''}${extra}</div>`;
+  n.onclick = () => n.remove();
+  $('#fx').append(n);
+  if (!calm.matches) sparks(n.querySelector('.sparks'), fx, color);
+  if (time) setTimeout(() => n.remove(), time);
+}
+function sparks(box, kind, color) {
+  const w = innerWidth, h = innerHeight, r = (a, b) => a + Math.random() * (b - a);
+  if (kind === 'Lightning') {
+    box.animate([{ background: '#fff' }, { background: 'transparent' }, { background: '#fffbe0' }, { background: 'transparent' }], { duration: 450 });
+    let x = w * r(.35, .65), path = `${x},0`;
+    for (let y = 30; y < h * .62; y += 34) path += ` ${x += r(-42, 42)},${y}`;
+    box.innerHTML = `<svg width="${w}" height="${h}"><polyline points="${path}" fill="none" stroke="${color}" stroke-width="14"/><polyline points="${path}" fill="none" stroke="#fff" stroke-width="6"/></svg>`;
+    box.firstChild.animate([{ opacity: 1 }, { opacity: .1 }, { opacity: 1 }, { opacity: 0 }], { duration: 800, fill: 'forwards' });
+  }
+  if (kind === 'Earth') document.body.animate([0, -7, 7, -5, 5, 0].map(x => ({ transform: `translate(${x}px, ${Math.abs(x) / 2}px)` })), { duration: 130, iterations: 5 });
+  for (let i = 0; i < 46; i++) {
+    const p = document.createElement('i'), size = 4 * Math.ceil(r(1, 4));
+    p.style.cssText = `width:${size}px;height:${size}px;background:${Math.random() < .25 ? '#fff' : color}`;
+    let from, to;
+    if (kind === 'Fire' || kind === 'rise') { const x = r(0, w); from = [x, h + 10]; to = [x + r(-40, 40), r(h * .1, h * .6)]; }
+    else if (kind === 'Ice') { const x = r(-40, w); from = [x, -20]; to = [x + 70, h + 10]; }
+    else if (kind === 'Wind') { const y = r(0, h); from = [-20, y]; to = [w + 20, y + r(-90, 90)]; }
+    else if (kind === 'Earth') { const x = r(0, w); from = [x, -20]; to = [x, h * r(.6, 1)]; }
+    else { const a = r(0, 7), d = r(80, w * .8); from = [w / 2, h * .42]; to = [w / 2 + Math.cos(a) * d, h * .42 + Math.sin(a) * d]; }
+    box.append(p);
+    p.animate([{ transform: `translate(${from[0]}px,${from[1]}px)`, opacity: 1 }, { transform: `translate(${to[0]}px,${to[1]}px)`, opacity: 0 }],
+      { duration: r(600, 1500), delay: r(0, 350), easing: 'ease-out', fill: 'both' });
+  }
+}
+
+/* ---------- Small pieces ---------- */
+const lastBar = {};
+function bar(key, kind, now, max, label) {
+  const pct = max ? clamp(now / max * 100, 0, 100) : 0, from = lastBar[key] ?? pct;
+  lastBar[key] = pct;
+  return `<span class="bar ${kind}${kind === 'hp' && pct <= 25 ? ' low' : ''}" role="img" aria-label="${kind} ${now} of ${max}">
+    <em>${kind.toUpperCase()}</em><span class="track"><i style="--from:${from}%;width:${pct}%"></i></span>${label ? `<b>${now}<small>/${max}</small></b>` : ''}</span>`;
+}
+const heroImg = (id, cls = '') => img(id, ...HERO_ART[id], `${cls}${S.chars[id].hp <= 0 ? ' ko' : ''}`);
+const foeImg = (f, cls = '') => img(foes[f.name].look[0], foes[f.name].look[1], foes[f.name].look[2], cls);
+const statusTags = list => list.map(s => `<span class="tag" style="--c:${STATUS[s][0]}">${s}</span>`).join('');
+const orb = line => `<i class="orb${line ? '' : ' hollow'}" style="--c:${ORB[line] || '#fff'}"></i>`;
+/** Slots as sockets; a bar joins linked pairs. Filled from the character's socket list. */
+function slots(code, filled = []) {
+  let n = 0;
+  if (!code) return '<span class="dim">No slots</span>';
+  return `<span class="slots">${[...code].map(s => s === 'P' ? `<span class="pair">${orb(filled[n++])}${orb(filled[n++])}</span>` : orb(filled[n++])).join('')}</span>`;
+}
+const slotCount = code => [...(code || '')].reduce((n, s) => n + (s === 'P' ? 2 : 1), 0);
+function thingImg(n) {
+  const x = byName[n];
+  if (x.cat === 'weapon') return img(GEAR_ICON[x.who], HERO[x.who], '#fff', 'icon');
+  if (x.cat === 'armor') return img('shield', '#5b8cff', '#ffd23f', 'icon');
+  const el = Object.keys(ELEMENT).find(e => x.text.includes(e.toUpperCase()));
+  const color = el ? ELEMENT[el] : { HEALING: '#4be38a', CURES: '#c58bff', HELPERS: '#ffd23f', 'THROW IT!': '#5a5f86', 'TRICK ITEMS': '#d99a55' }[x.group] || '#ff7ab8';
+  return img(x.icon, /Ether|MP/.test(n + x.text) && x.group === 'HEALING' ? '#57c7ff' : color, '#ffd23f', 'icon');
+}
+function thingText(n) {
+  const x = byName[n];
+  if (x.cat === 'item') return esc(x.text);
+  const words = x.cat === 'weapon' ? ['PHY ATK', 'MAG ATK'] : ['PHY DEF', 'MAG DEF'];
+  return `<span class="bonus">${words[0]} <b>+${x.phy}</b></span> <span class="bonus">${words[1]} <b>+${x.mag}</b></span>${slots(x.slots)}${x.text ? `<br>${esc(x.text)}` : ''}`;
+}
+const tabs = (act, now, list) => `<div class="tabs" role="tablist">${list.map(([v, l]) =>
+  `<button type="button" role="tab" aria-selected="${v === now}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+const CATS = [['item', 'Items'], ['weapon', 'Weapons'], ['armor', 'Armor']];
+const gilTag = n => `<span class="gil">${img('coin', '#ffd23f', '#ffd23f', 'coin')}${n}</span>`;
+const stepper = (act, value, args) => `<span class="stepper">${btn(act, '-', { ...args, d: -1 }, 'sq')}<b>${value}</b>${btn(act, '+', { ...args, d: 1 }, 'sq')}</span>`;
+
+/* ---------- Screens ---------- */
+const screens = {
+  party() {
+    const on = active(), off = Object.keys(S.chars).filter(id => !S.chars[id].active);
+    return `<div class="cards">${on.map(id => {
+      const c = S.chars[id], w = byName[c.weapon], a = byName[c.armor];
+      return `<article class="win hero" style="--c:${HERO[id]}" data-fx="hero|${id}">
+        <button type="button" class="hero-top" data-act="hero" data-id="${id}">
+          <span class="stage">${heroImg(id, 'bob')}</span>
+          <span class="who"><strong>${esc(c.name)}</strong><span class="lv">Level ${c.level}</span>${c.hp <= 0 ? '<span class="tag" style="--c:#ff4f5e">Knocked out</span>' : ''}${statusTags(c.status)}</span></button>
+        <button type="button" class="barbtn" data-act="num" data-key="hp|${id}" data-fx="hp|${id}">${bar('hp' + id, 'hp', c.hp, maxHp(id), 1)}</button>
+        <button type="button" class="barbtn" data-act="num" data-key="mp|${id}" data-fx="mp|${id}">${bar('mp' + id, 'mp', c.mp, maxMp(id), 1)}</button>
+        <div class="mods">${mods(id).map((m, i) => `<span><small>${MODS[i]}</small><b>${signed(m)}</b></span>`).join('')}</div>
+        <button type="button" class="gear" data-act="hero" data-id="${id}" data-t="gear">
+          <span>${img(GEAR_ICON[id], HERO[id], '#fff', 'icon')}<b>${esc(c.weapon || 'No weapon')}</b>${w ? slots(w.slots, c.sockets.weapon) : ''}</span>
+          <span>${img('shield', '#5b8cff', '#ffd23f', 'icon')}<b>${esc(c.armor || 'No armor')}</b>${a ? slots(a.slots, c.sockets.armor) : ''}</span></button>
+      </article>`;
+    }).join('')}</div>
+    ${on.length ? `<div class="row">${btn('levelAll', 'Whole team levels up!', {}, 'gold wide')}</div>` : '<p class="empty">Nobody is in the party. Tap someone below.</p>'}
+    ${off.length ? `<h3>Resting at camp</h3><div class="camp">${off.map(id => `<button type="button" class="win mini" data-act="hero" data-id="${id}">${heroImg(id)}<span>${esc(S.chars[id].name)}<small>Level ${S.chars[id].level}</small></span></button>`).join('')}</div>` : ''}`;
+  },
+
+  battle: () => battleScreen(),
+
+  bag() {
+    const list = Object.keys(S.bag).filter(n => byName[n]?.cat === ui.bag);
+    const worth = list.reduce((n, x) => n + sellPrice(x) * have(x), 0);
+    return `<h2 class="title">${img('bag', '#d99a55', '#ffd23f', 'icon')}Bag</h2>${tabs('bagTab', ui.bag, CATS)}
+      <div class="list win">${list.length ? sortThings(list).map(n => thingRow(n, 'thing', `<span class="side"><b class="qty">×${have(n)}</b><small>Sells ${sellPrice(n) || '-'}</small></span>`)).join('')
+        : `<p class="empty">${ui.bag === 'item' ? 'No items yet. Find some treasure!' : `No spare ${ui.bag === 'weapon' ? 'weapons' : 'armor'}. Old gear goes here when you change it.`}</p>`}</div>
+      <div class="row">${btn('addThing', '+ Add', {}, 'green')}${worth ? `<span class="dim">Worth ${worth} gil in all</span>` : ''}</div>`;
+  },
+
+  shop() {
+    const mode = ui.shop, stockRoom = mode === 'stock';
+    let list = Object.values(byName).filter(x => x.cat === ui.cat);
+    if (mode === 'sell') list = list.filter(x => have(x.name) && sellPrice(x.name));
+    else if (stockRoom) list = list.filter(x => x.cost !== 0);
+    else list = list.filter(x => price(x.name) !== null && x.cost !== 0 && (!S.hideOut || S.stock[x.name]));
+    if (ui.cat === 'weapon' && ui.who !== 'all') list = list.filter(x => x.who === ui.who);
+    const names = sortThings(list.map(x => x.name));
+    const say = { buy: names.length ? 'Welcome! Take a look around.' : 'Nothing here today, friend!', sell: names.length ? "I'll buy that from you!" : 'You have nothing I can buy here.', stock: 'Pick what I sell today.' }[mode];
+    return `<div class="keeper"><span class="stage">${img('keeper', '#b0522f', '#ffd23f', 'bob')}</span><p class="bubble">${say}</p></div>
+      ${tabs('shopMode', mode, [['buy', 'Buy'], ['sell', 'Sell'], ['stock', 'Set stock']])}
+      ${tabs('shopCat', ui.cat, CATS)}
+      ${ui.cat === 'weapon' ? `<div class="chips">${[['all', 'All'], ...Object.keys(S.chars).map(id => [id, esc(S.chars[id].name)])].map(([v, l]) =>
+        `<button type="button" class="chip" aria-pressed="${ui.who === v}" data-act="who" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
+      ${stockRoom ? `<div class="row">${btn('stockAll', 'All in', { v: 1 })}${btn('stockAll', 'All out', { v: '' })}<span class="dim">Tap a price to change it.</span></div>` : ''}
+      <div class="list win">${names.map(n => {
+        if (stockRoom) return `<div class="thing"><label class="main"><input type="checkbox" data-change="stock" data-n="${esc(n)}" ${S.stock[n] ? 'checked' : ''}>${thingImg(n)}<span class="info"><strong>${esc(n)}</strong><span class="desc">${thingText(n)}</span></span></label>
+          <button type="button" class="btn small" data-act="num" data-key="price|${esc(n)}">${price(n) === null ? 'Set price' : gilTag(price(n))}</button></div>`;
+        if (mode === 'sell') return thingRow(n, 'sell', `<span class="side">${gilTag(sellPrice(n))}<small>Have ${have(n)}</small></span>`);
+        const out = !S.stock[n], poor = price(n) > S.gil;
+        return thingRow(n, 'buy', `<span class="side">${out ? '<b class="soldout">Sold out</b>' : gilTag(price(n))}<small>${!out && poor ? `Need ${price(n) - S.gil} more` : have(n) ? `Have ${have(n)}` : ''}</small></span>`, out ? 'out' : poor ? 'poor' : '');
+      }).join('') || '<p class="empty">Nothing to show.</p>'}</div>
+      ${mode === 'buy' ? `<label class="check"><input type="checkbox" data-change="hideOut" ${S.hideOut ? 'checked' : ''}> Hide things that are sold out</label>` : ''}`;
+  },
+
+  menu() {
+    return `<h2 class="title">${img('book', '#8f4fd0', '#ffd23f', 'icon')}Menu</h2>
+      <section class="win pad"><h3>Notes</h3><textarea id="notes" data-change="notes" rows="9" aria-label="Notes" placeholder="Quests, secrets, who said what...">${esc(S.notes)}</textarea></section>
+      <section class="win pad"><h3>Magic book</h3>${D.spells.map(l => `<details><summary>${orb(l.line)}<b>${l.line}</b><small>${esc(l.note)}</small></summary>
+        ${l.spells.map(s => `<p class="spell"><b>${esc(s.name)}</b><span>${s.mp} MP${s.power ? ` &nbsp;${l.kind === 'cure' ? 'heals' : 'damage'} +${s.power}` : ''}</span><small>${esc(s.text)}</small></p>`).join('')}</details>`).join('')}</section>
+      <section class="win pad"><h3>Your save</h3><p class="small-text">The game saves itself on this device. Clearing Chrome's site data erases it, so make a backup now and then.</p>
+        <div class="row">${btn('backup', 'Save backup', {}, 'green')}${btn('restore', 'Load backup')}</div>
+        <div class="row"><label class="check"><input type="checkbox" data-change="sound" ${S.sound ? 'checked' : ''}> Sound</label>${btn('newGame', 'New game', {}, 'red')}</div></section>`;
+  },
+};
+const weakTags = e => [['Weak', e.weak], ['Strong', e.strong]].filter(x => x[1]).map(([l, v]) =>
+  `<span class="tag" style="--c:${ELEMENT[v] || '#fff'}">${l}: ${esc(v)}</span>`).join('');
+const sortThings = list => ui.cat && list.sort((a, b) => order[a] - order[b]);
+let order = {};
+const thingRow = (n, act, side, cls = '') => `<button type="button" class="thing ${cls}" data-act="${act}" data-n="${esc(n)}">
+  <span class="main">${thingImg(n)}<span class="info"><strong>${esc(n)}</strong><span class="desc">${thingText(n)}</span></span></span>${side}</button>`;
+
+/* ---------- Pop-up sheets ---------- */
+function keypad(key) {
+  const t = target(key), sheet = current();
+  return `<div class="numbers"><span>Now <b>${t.get()}${t.max !== undefined ? `<small>/${t.max}</small>` : ''}</b></span><output>${sheet.digits || '0'}</output></div>
+    <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '←'].map(k => btn('key', k, { k }, 'key')).join('')}</div>
+    <div class="ops">${t.ops.map(o => btn('op', OPS[o][0], { o, key }, OPS[o][1])).join('')}</div>`;
+}
+const statusPicker = (list, act, id) => `<h3>Status</h3><div class="chips">${Object.entries(STATUS).map(([s, [c]]) =>
+  `<button type="button" class="chip" style="--c:${c}" aria-pressed="${list.includes(s)}" data-act="${act}" data-id="${id}" data-s="${s}">${s}</button>`).join('')}</div>`;
+
+/** Lasting effects from special moves and items, with a way to end them. */
+const effects = (r, key) => !r.boosts.length && !r.regrow ? '' : `<h3>Effects</h3>${r.boosts.map(b => `<p class="remind"><b>${esc(b.name)}</b> ${esc(b.text)}</p>`).join('')}
+  ${r.regrow ? `<p class="remind"><b>Regrow</b> ${r.regrow} turns left</p>` : ''}<div class="row">${btn('clearEffects', 'Clear effects', { key }, 'small')}</div>`;
+
+const sheets = {
+  num: s => [target(s.key).title, keypad(s.key)],
+
+  fighter(s) {
+    const c = S.chars[s.id], k = s.k || 'hp';
+    return [`Edit ${c.name}`, `${tabs('fighterKey', k, [['hp', 'HP'], ['mp', 'MP']])}${keypad(`${k}|${s.id}`)}
+      ${statusPicker(c.status, 'heroStatus', s.id)}${effects(c, `fighter|${s.id}`)}`];
+  },
+
+  foe(s) {
+    const f = foe(s.id), e = foes[f.name];
+    return [`Edit ${f.label}`, `${keypad('foe|' + s.id)}
+      <div class="row">${btn('sense', e.boss ? `Sense (${Math.min(f.sense, 3)}/3)` : 'Sense', { id: s.id }, 'gold')}${btn('num', 'Max HP', { key: 'foemax|' + s.id })}${btn('removeFoe', 'Remove', { id: s.id }, 'red')}</div>
+      ${statusPicker(f.status, 'foeStatus', s.id)}${effects(f, `foe|${s.id}`)}
+      <details ${ui.gm ? 'open' : ''}><summary><b>Your secret notes</b></summary>
+        <div class="mods">${e.mods.map((m, i) => `<span><small>${MODS[i]}</small><b>${signed(m)}</b></span>`).join('')}</div>
+        <p>${weakTags(e)}</p>
+        ${e.moves.map(m => `<div class="move"><b>${esc(m[0])}</b><small>${m[1]}${m[2] ? ' - ' + m[2] : ''}</small><span>${esc(m[3])}</span></div>`).join('')}
+        ${e.rage ? `<p><b>Rage</b> (below half HP): 2 moves each turn. ${esc(e.rage)}</p>` : ''}
+        ${(e.secrets || []).map((t, i) => `<p><b>Secret ${i + 1}:</b> ${esc(t)}</p>`).join('')}</details>`];
+  },
+
+  sense(s) {
+    const f = foe(s.id), e = foes[f.name];
+    return ['Sense', `<div class="sense">${foeImg(f)}<h2>${esc(f.name)}</h2><p class="blurb">${esc(e.blurb)}</p>
+      ${bar('foe' + f.uid, 'hp', f.hp, f.max, 1)}<p>${weakTags(e) || 'No weakness'}</p>
+      ${(e.secrets || []).slice(0, f.sense).map((t, i) => `<p class="secret"><b>Secret ${i + 1}</b>${esc(t)}</p>`).join('')}
+      ${e.boss && f.sense < 3 ? '<p class="dim">Sense again to learn more!</p>' : ''}</div>`];
+  },
+
+  pickFoes() {
+    const boss = ui.pick === 'boss', list = Object.values(foes).filter(e => boss ? e.boss : !e.boss && e.level === ui.pick);
+    return ['Who appears?', `<div class="chips">${[...Array(15)].map((_, i) => `<button type="button" class="chip" aria-pressed="${ui.pick === i + 1}" data-act="pickLevel" data-v="${i + 1}">${i + 1}</button>`).join('')}
+        <button type="button" class="chip" aria-pressed="${boss}" data-act="pickLevel" data-v="boss">Bosses</button></div>
+      <div class="picker">${list.map(e => `<button type="button" class="win" data-act="addFoe" data-n="${esc(e.name)}">${foeImg({ name: e.name })}<strong>${esc(e.name)}</strong><small>Level ${e.level} &nbsp;${e.hp} HP</small></button>`).join('')}</div>
+      <div class="row"><span class="dim">${S.foes.length ? `${S.foes.length} in the battle` : 'Tap to add. Add up to 6.'}</span>${btn('close', 'Done', {}, 'gold')}</div>`];
+  },
+
+  thing(s) {
+    const x = byName[s.n], n = s.n;
+    return [n, `<div class="show">${thingImg(n)}<p>${thingText(n)}</p></div>
+      <div class="row spread"><span>In the bag</span>${stepper('qty', have(n), { n })}${btn('num', 'Type it', { key: 'bag|' + n }, 'small')}</div>
+      ${!have(n) ? '' : x.cat === 'item' ? (x.use && !x.use.party ? `<h3>Use on</h3><div class="chips">${active().map(id => btn('use', esc(S.chars[id].name), { n, id }, 'green')).join('')}</div>` : `<div class="row">${btn('use', 'Use it', { n }, 'green wide')}</div>`)
+        : `<h3>Equip</h3><div class="chips">${(x.cat === 'weapon' ? [x.who] : Object.keys(S.chars)).map(id => btn('equip', `${esc(S.chars[id].name)} ${compare(id, n)}`, { n, id }, 'green')).join('')}</div>`}
+      ${have(n) && sellPrice(n) ? `<div class="row">${btn('sell', `Sell for ${sellPrice(n)} gil`, { n }, 'wide')}</div>` : ''}`];
+  },
+
+  buy(s) {
+    const n = s.n, x = byName[n], cost = price(n) * s.q, left = S.gil - cost;
+    return [`Buy ${n}?`, `<div class="show">${thingImg(n)}<p>${thingText(n)}</p></div>
+      ${x.cat === 'item' ? '' : `<div class="chips">${(x.cat === 'weapon' ? [x.who] : active()).map(id => `<span class="compare" style="--c:${HERO[id]}">${esc(S.chars[id].name)} ${compare(id, n)}</span>`).join('')}</div>`}
+      <div class="row spread"><span>How many?</span>${stepper('count', s.q, {})}</div>
+      <div class="total"><span>Cost ${gilTag(cost)}</span><span class="${left < 0 ? 'bad' : ''}">${left < 0 ? `Need ${-left} more gil` : `Gil left ${gilTag(left)}`}</span></div>
+      <div class="row">${btn('doBuy', 'Buy!', {}, 'gold wide' + (left < 0 ? ' off' : ''))}</div>
+      ${x.cat === 'weapon' && s.q === 1 ? `<div class="row">${btn('doBuy', `Buy and equip on ${esc(S.chars[x.who].name)}`, { eq: 1 }, 'green wide' + (left < 0 ? ' off' : ''))}</div>` : ''}`];
+  },
+
+  sell(s) {
+    return [`Sell ${s.n}?`, `<div class="show">${thingImg(s.n)}<p>${thingText(s.n)}</p></div>
+      <div class="row spread"><span>How many? <small class="dim">Have ${have(s.n)}</small></span>${stepper('count', s.q, {})}</div>
+      <div class="total"><span>You get ${gilTag(sellPrice(s.n) * s.q)}</span></div><div class="row">${btn('doSell', 'Sell!', {}, 'gold wide')}</div>`];
+  },
+
+  addThing(s) {
+    const find = (s.find || '').toLowerCase();
+    const list = Object.values(byName).filter(x => x.cat === ui.bag && x.name.toLowerCase().includes(find)).map(x => x.name);
+    return ['Add to the bag', `<input id="find" type="search" data-input="find" placeholder="Search" aria-label="Search" value="${esc(s.find || '')}">
+      <div class="list">${sortThings(list).map(n => thingRow(n, 'give', `<span class="side"><b class="qty">${have(n) ? '×' + have(n) : '+'}</b></span>`)).join('') || '<p class="empty">Nothing by that name.</p>'}</div>`];
+  },
+
+  gearPick(s) {
+    const c = S.chars[s.id], list = Object.keys(S.bag).filter(n => byName[n]?.cat === s.slot && (s.slot === 'armor' || byName[n].who === s.id));
+    return [s.slot === 'weapon' ? 'Choose a weapon' : 'Choose armor', `<div class="list">${sortThings(list).map(n => `<button type="button" class="thing" data-act="equip" data-id="${s.id}" data-n="${esc(n)}">
+      <span class="main">${thingImg(n)}<span class="info"><strong>${esc(n)}</strong><span class="desc">${thingText(n)}</span></span></span><span class="side">${compare(s.id, n)}</span></button>`).join('') || '<p class="empty">Nothing in the bag fits. Buy or add some first.</p>'}</div>
+      ${c[s.slot] ? `<div class="row">${btn('unequip', `Take off ${esc(c[s.slot])}`, { id: s.id, slot: s.slot })}</div>` : ''}`];
+  },
+
+  socket(s) {
+    return ['Put in a mistara', `<div class="chips orbs">${D.spells.map(l => `<button type="button" class="chip" data-act="setSocket" data-v="${l.line}">${orb(l.line)}${l.line}</button>`).join('')}
+      <button type="button" class="chip" data-act="setSocket" data-v="">${orb('')}Empty</button></div>`];
+  },
+
+  teach(s) {
+    const c = S.chars[s.id], id = s.id;
+    return [`Teach ${c.name}`, `${D.spells.map(l => {
+      const lv = c.magic[l.line] || 0;
+      return `<div class="row spread learn"><span>${orb(lv ? l.line : '')}<span><b>${l.line}</b><small>${lv ? esc(l.spells.slice(0, lv).map(x => x.name).join(', ')) : 'Not learned'}</small></span></span>${stepper('learn', lv, { id, line: l.line })}</div>`;
+    }).join('')}
+      <h3>Enemy skills</h3>${c.skills.map((k, i) => `<div class="row spread"><span><b>${esc(k.name)}</b> <small>${k.mp} MP</small></span>${btn('dropSkill', 'Remove', { id, i }, 'small')}</div>`).join('')}
+      <div class="skill-add"><input id="skillName" placeholder="Skill name" aria-label="Skill name" maxlength="24"><input id="skillMp" type="number" inputmode="numeric" min="0" placeholder="MP" aria-label="MP cost">${btn('addSkill', 'Add', { id }, 'green')}</div>
+      <div class="row">${btn('close', 'Done', {}, 'gold wide')}</div>`];
+  },
+
+  confirm: s => [s.title, `<p>${esc(s.text)}</p><div class="row">${btn('close', s.no || 'Cancel')}${btn('yes', s.yes, {}, 'red')}</div>`],
+
+  hero(s) {
+    const c = S.chars[s.id], id = s.id, t = ui.heroTab;
+    const body = {
+      stats: () => `<div class="row spread"><span>Level</span>${stepper('level', c.level, { id })}${btn('levelUp', 'Level up!', { id }, 'gold')}</div>
+        <div class="fields">${[['hp', 'HP now', c.hp], ['maxhp', 'Max HP', maxHp(id)], ['mp', 'MP now', c.mp], ['maxmp', 'Max MP', maxMp(id)]].map(([k, l, v]) =>
+          `<button type="button" class="field" data-act="num" data-key="${k}|${id}"><small>${l}</small><b>${v}</b></button>`).join('')}</div>
+        ${mods(id).map((m, i) => `<div class="row spread"><span>${MODS[i]}${c.addMods[i] ? ` <small class="dim">you changed it ${signed(c.addMods[i])}</small>` : ''}</span>${stepper('mod', signed(m), { id, i })}</div>`).join('')}
+        ${statusPicker(c.status, 'heroStatus', id)}
+        <label class="field-row">Name <input data-change="name" data-id="${id}" maxlength="12" value="${esc(c.name)}"></label>
+        <div class="row">${btn('toggleActive', c.active ? 'Rest at camp' : 'Join the party', { id }, c.active ? '' : 'green')}</div>`,
+      gear: () => ['weapon', 'armor'].map(slot => {
+        const x = byName[c[slot]];
+        let n = 0;
+        const socket = () => `<button type="button" data-act="socket" data-id="${id}" data-slot="${slot}" data-i="${n}" aria-label="Slot ${n + 1}">${orb(c.sockets[slot][n++])}</button>`;
+        return `<section class="equip"><h3>${slot === 'weapon' ? 'Weapon' : 'Armor'}</h3><button type="button" class="thing" data-act="gearPick" data-id="${id}" data-slot="${slot}">
+          <span class="main">${x ? thingImg(c[slot]) : ''}<span class="info"><strong>${esc(c[slot] || 'Nothing')}</strong>${x ? `<span class="desc"><span class="bonus">PHY <b>+${x.phy}</b></span> <span class="bonus">MAG <b>+${x.mag}</b></span> ${esc(x.text || '')}</span>` : ''}</span></span><span class="side"><b>Change</b></span></button>
+          ${x && x.slots ? `<div class="slots sockets">${[...x.slots].map(k => k === 'P' ? `<span class="pair">${socket()}${socket()}</span>` : socket()).join('')}</div>` : ''}</section>`;
+      }).join('') + '<p class="dim">Tap a slot to put a mistara in it. It\'s only for show: magic is taught on the Magic tab.</p>',
+      magic: () => `<div class="list">${magicOf(id).map(x => `<div class="thing"><span class="main">${orb(x.line)}<span class="info"><strong>${esc(x.name)}</strong><span class="desc">${esc(x.text)}${x.power ? ` <b>+${x.power}</b>` : ''}</span></span></span><span class="side"><b>${x.mp} MP</b></span></div>`).join('') || '<p class="empty">No magic yet.</p>'}</div>
+        <div class="row">${btn('teach', 'Teach magic', { id }, 'green wide')}</div>`,
+    }[t]();
+    return [c.name, `<div class="hero-head" style="--c:${HERO[id]}"><span class="stage">${heroImg(id, 'bob')}</span></div>${tabs('heroTab', t, [['stats', 'Stats'], ['gear', 'Gear'], ['magic', 'Magic']])}${body}`];
+  },
+};
+/** Little up and down arrows showing how new gear changes a hero. */
+function compare(id, n) {
+  const x = byName[n], c = S.chars[id], old = byName[c[x.cat]] || { phy: 0, mag: 0 };
+  return ['phy', 'mag'].map(k => {
+    const d = x[k] - old[k];
+    return `<small class="${d > 0 ? 'good' : d < 0 ? 'bad' : 'dim'}">${k.toUpperCase()} ${d > 0 ? '▲' : d < 0 ? '▼' : '='}${d ? Math.abs(d) : ''}</small>`;
+  }).join(' ');
+}
+const current = () => ui.stack[ui.stack.length - 1];
+function open(type, args = {}) { ui.stack.push({ type, ...args }); render(); $('#sheet').scrollTop = 0; $('#sheet').focus({ preventScroll: true }); }
+function close() {
+  const gone = ui.stack.pop();
+  if (!gone || ['roll', 'math', 'whichStatus'].includes(gone.type)) ui.action = null; // backing out of a move cancels it
+  render();
+}
+
+/* ---------- Draw everything ---------- */
+const NAV = [['party', 'Party', 'heart', '#ff5d7a'], ['battle', 'Battle', 'sword', '#fff'], ['bag', 'Bag', 'bag', '#d99a55'], ['shop', 'Shop', 'coin', '#ffd23f'], ['menu', 'Menu', 'book', '#8f4fd0']];
+let shown = '';
+function render() {
+  if (S.foes.length) ui.tab = 'battle'; // a battle keeps you on its page, even after an undo or a restart
+  $('#top').innerHTML = `<h1>Mistara Quest</h1><button type="button" class="gilbox" data-act="num" data-key="gil" data-fx="gil" aria-label="Gil: ${S.gil}">${gilTag(S.gil)}</button>
+    <button type="button" class="btn small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>`;
+  const screen = $('#screen');
+  screen.innerHTML = screens[ui.tab]();
+  if (shown !== ui.tab) { screen.scrollTop = 0; shown = ui.tab; }
+  $('#nav').innerHTML = NAV.map(([id, label, icon, color]) =>
+    `<button type="button" data-act="tab" data-v="${id}" ${S.foes.length && id !== 'battle' ? 'class="locked"' : ''} ${ui.tab === id ? 'aria-current="page"' : ''}>${img(icon, color, '#ffd23f', 'icon')}<span>${label}</span></button>`).join('');
+  const sheet = current();
+  $('#shade').hidden = !sheet;
+  if (sheet) {
+    const box = $('#sheet'), y = box.scrollTop, [title, body] = (sheets[sheet.type] || battleSheets[sheet.type])(sheet);
+    box.tabIndex = -1;
+    box.setAttribute('aria-label', title);
+    box.innerHTML = `<div class="sheet-top"><h2>${esc(title)}</h2>${btn('close', '×', {}, 'sq')}</div><div class="sheet-body">${body}</div>`;
+    box.scrollTop = y;
+  }
+}
+
+/* ---------- What each button does ---------- */
+function levelUp(ids, by = 1) {
+  const before = Object.fromEntries(ids.map(id => [id, [maxHp(id), maxMp(id), ...mods(id)]]));
+  const going = ids.filter(id => S.chars[id].level < MAX_LEVEL);
+  if (!going.length) { play('no'); return toast('Already at the top level!'); }
+  change(() => going.forEach(id => {
+    const c = S.chars[id];
+    c.level += by;
+    if (c.hp > 0) c.hp += maxHp(id) - before[id][0];
+    c.mp += maxMp(id) - before[id][1];
+  }));
+  play('level');
+  banner({
+    title: 'Level up!', fx: 'rise', time: 0,
+    extra: `<div class="ups">${going.map(id => {
+      const now = [maxHp(id), maxMp(id), ...mods(id)];
+      return `<div style="--c:${HERO[id]}">${heroImg(id, 'jump')}<strong>${esc(S.chars[id].name)}</strong><b class="biglv">Level ${S.chars[id].level}</b><ul>${['HP', 'MP', ...MODS].map((l, i) =>
+        now[i] !== before[id][i] ? `<li>${l} <b>${before[id][i]} ▶ ${now[i]}</b></li>` : '').join('')}</ul></div>`;
+    }).join('')}</div><p class="tapme">Tap to go on</p>`,
+  });
+}
+function equip(id, n) {
+  const c = S.chars[id], slot = byName[n].cat;
+  if (!have(n)) return;
+  addBag(n, -1);
+  if (c[slot]) addBag(c[slot], 1);
+  c[slot] = n;
+  c.sockets[slot] = c.sockets[slot].slice(0, slotCount(byName[n].slots));
+}
+function applyUse(u, id) {
+  const c = S.chars[id];
+  if (u.revive && c.hp <= 0) c.hp = Math.min(u.revive, maxHp(id));
+  if (u.hp && c.hp > 0) c.hp = Math.max(c.hp, u.hp === 'all' ? maxHp(id) : Math.min(maxHp(id), c.hp + u.hp));
+  if (u.mp) c.mp = Math.max(c.mp, u.mp === 'all' ? maxMp(id) : Math.min(maxMp(id), c.mp + u.mp));
+  if (u.cure) c.status = u.cure === 'all' ? [] : c.status.filter(s => !u.cure.includes(s));
+  if (u.mod !== undefined) c.addMods[u.mod]++;
+}
+/** When a battle is over every status effect ends, just like the rules sheet says. */
+function battleOver() {
+  S.foes = []; S.loot = null; S.before = null; S.turn = { key: null, round: 1, acts: 0 };
+  for (const c of Object.values(S.chars)) Object.assign(c, { status: [], boosts: [], regrow: 0 });
+  Object.assign(ui, { stack: [], action: null, tools: false });
+}
+/** Puts everything back to how it was when the first enemy appeared. Notes and the sound setting stay. */
+function cancelBattle(tab = 'battle') {
+  change(() => {
+    const { before, notes, sound, nextId } = S;
+    battleOver();
+    if (before) S = { ...before, notes, sound, nextId };
+    ui.tab = tab;
+  });
+  play('tap');
+  toast('Back to before the battle!');
+}
+const askCancel = (title, yes, tab) => open('confirm', {
+  title, yes, no: 'Keep fighting', run: () => cancelBattle(tab),
+  text: S.before ? 'Are you sure? Current battle data will be lost. HP, MP, items and gil go back to how they were before the battle.'
+    : 'Are you sure? Current battle data will be lost. This battle began before the app was updated, so HP, MP and items stay as they are now.',
+});
+function useItem(n, id) {
+  const x = byName[n], u = x.use, art = thingImg(n).replace('icon', 'big');
+  change(() => {
+    addBag(n, -1);
+    if (!u) return;
+    for (const who of u.party ? active() : [id]) {
+      applyUse(u, who);
+    }
+    if (!have(n)) ui.stack.pop();
+  });
+  play(u ? 'heal' : 'magic');
+  banner({ title: n, sub: u && !u.party ? `on ${S.chars[id].name}` : x.text, color: u ? '#4be38a' : '#ffd23f', art, fx: u ? 'rise' : 'burst' });
+}
+
+const acts = {
+  ...battleActs,
+  tab(d) {
+    if (S.foes.length && d.v !== 'battle') { // no wandering off in the middle of a fight
+      play('no');
+      return allDown() ? toast('Take the gil first!') : askCancel('Leave the battle?', 'Leave', d.v);
+    }
+    ui.tab = d.v; ui.stack = []; ui.action = null; play('tap'); render();
+  },
+  close() { close(); },
+  undo() {
+    if (!undo.length) return;
+    const { notes } = S;
+    S = JSON.parse(undo.pop());
+    if (notes) S.notes = notes; // undo never throws away typed notes
+    ui.stack = []; ui.action = null;
+    store(); render(); toast('Undone!');
+  },
+  num: d => open('num', { key: d.key, digits: '' }),
+  key(d) {
+    const s = current();
+    s.digits = d.k === 'C' ? '' : d.k === '←' ? (s.digits || '').slice(0, -1) : ((s.digits || '') + d.k).replace(/^0+(?=\d)/, '').slice(0, 5);
+    render();
+  },
+  op(d) {
+    const s = current(), t = target(d.key), n = +(s.digits || 0), was = t.get(), [, , dir] = OPS[d.o];
+    if (d.o !== 'full' && !s.digits) { play('no'); return toast('Type a number first'); }
+    let v = d.o === 'full' ? t.max : d.o === 'set' ? n : was + dir * n;
+    if (dir > 0 && t.max !== undefined) v = Math.max(was, Math.min(v, t.max));
+    v = clamp(v, 0, 99999);
+    if (v < 1 && /^maxhp|^foemax/.test(d.key)) v = 1;
+    const [kind, id] = d.key.split('|');
+    const wonBefore = S.foes.length && S.foes.every(f => f.hp <= 0);
+    change(() => { t.set(v); ui.stack.pop(); });
+    const diff = v - was;
+    if (diff) {
+      const key = kind === 'foe' ? d.key : kind === 'gil' ? 'gil' : ui.tab === 'battle' ? `fighter|${id}` : d.key;
+      float(key, signed(diff), diff < 0 ? 'red' : kind === 'gil' ? 'gold' : 'green');
+      play(kind === 'gil' ? 'buy' : diff < 0 ? 'hurt' : 'heal');
+    }
+    if (kind === 'foe' && !wonBefore && S.foes.every(f => f.hp <= 0)) victory();
+  },
+
+  hero(d) { ui.heroTab = d.t || 'stats'; open('hero', { id: d.id }); },
+  heroTab(d) { ui.heroTab = d.v; render(); },
+  levelAll: () => levelUp(active()),
+  levelUp: d => levelUp([d.id]),
+  level(d) {
+    const c = S.chars[d.id], lv = clamp(c.level + +d.d, 1, MAX_LEVEL);
+    if (lv === c.level) return;
+    change(() => { const full = [c.hp === maxHp(d.id), c.mp === maxMp(d.id)]; c.level = lv; if (full[0] || c.hp > maxHp(d.id)) c.hp = maxHp(d.id); if (full[1] || c.mp > maxMp(d.id)) c.mp = maxMp(d.id); });
+  },
+  mod: d => change(() => { S.chars[d.id].addMods[d.i] += +d.d; }),
+  toggleActive(d) { change(() => { S.chars[d.id].active = !S.chars[d.id].active; ui.stack = []; }); },
+  heroStatus: d => change(() => toggle(S.chars[d.id].status, d.s)),
+  clearEffects: d => change(() => { const w = who(d.key); w.ref.boosts = []; w.ref.regrow = 0; }),
+  foeStatus: d => change(() => toggle(foe(d.id).status, d.s)),
+  teach: d => open('teach', { id: d.id }),
+  learn(d) {
+    const l = D.spells.find(x => x.line === d.line), c = S.chars[d.id], was = c.magic[d.line] || 0, lv = clamp(was + +d.d, 0, l.spells.length);
+    if (lv === was) return;
+    change(() => { c.magic[d.line] = lv; });
+    if (lv > was) {
+      play('level');
+      banner({ title: `${l.spells[lv - 1].name}!`, sub: `${c.name} learned a new spell`, color: ORB[d.line], art: `<i class="orb huge" style="--c:${ORB[d.line]}"></i>`, fx: d.line in ELEMENT ? d.line : 'rise' });
+    }
+  },
+  addSkill(d) {
+    const name = $('#skillName').value.trim(), mp = clamp(Math.floor(+$('#skillMp').value) || 0, 0, 999);
+    if (!name) { play('no'); return toast('Give the skill a name'); }
+    change(() => S.chars[d.id].skills.push({ name, mp }));
+  },
+  dropSkill: d => change(() => S.chars[d.id].skills.splice(d.i, 1)),
+  gearPick: d => open('gearPick', { id: d.id, slot: d.slot }),
+  equip(d) {
+    change(() => { equip(d.id, d.n); ui.stack.pop(); });
+    play('buy'); toast(`${S.chars[d.id].name} equipped ${d.n}!`);
+  },
+  unequip: d => change(() => { const c = S.chars[d.id]; addBag(c[d.slot], 1); c[d.slot] = ''; c.sockets[d.slot] = []; ui.stack.pop(); }),
+  socket: d => open('socket', { id: d.id, slot: d.slot, i: +d.i }),
+  setSocket(d) { const s = current(); change(() => { const list = S.chars[s.id].sockets[s.slot]; while (list.length < s.i) list.push(''); list[s.i] = d.v; ui.stack.pop(); }); play('tap'); },
+
+  scene() { const all = Object.keys(SCENES); change(() => { S.scene = all[(all.indexOf(S.scene) + 1) % all.length]; }); },
+  pickFoes: () => open('pickFoes'),
+  pickLevel(d) { ui.pick = d.v === 'boss' ? 'boss' : +d.v; render(); },
+  addFoe(d) {
+    if (S.foes.length >= 6) { play('no'); return toast('Six is plenty!'); }
+    const e = foes[d.n];
+    change(() => {
+      if (!S.foes.length) { S.before = JSON.parse(JSON.stringify({ ...S, before: null })); S.turn = { key: null, round: 1, acts: 0 }; }
+      const same = S.foes.filter(f => f.name === d.n);
+      if (same.length === 1 && same[0].label === d.n) same[0].label += ' A';
+      const used = same.map(f => f.label), letter = [...'ABCDEF'].find(l => !used.includes(`${d.n} ${l}`));
+      S.foes.push({ uid: S.nextId++, name: d.n, label: same.length ? `${d.n} ${letter}` : d.n, hp: e.hp, max: e.hp, sense: 0, status: [], boosts: [] });
+      S.loot = null;
+    });
+    play('tap');
+    if (e.boss) { play('no'); banner({ title: d.n, sub: 'A boss appears!', color: '#ff4f5e', art: foeImg({ name: d.n }, 'big'), fx: 'Earth' }); }
+  },
+  removeFoe: d => change(() => { S.foes = S.foes.filter(f => f.uid !== +d.id); if (!S.foes.length) S.before = null; ui.stack = []; }),
+  sense(d) {
+    change(() => { const f = foe(d.id); f.sense = Math.min(3, f.sense + 1); ui.stack = [{ type: 'sense', id: d.id }]; });
+    $('#sheet').scrollTop = 0;
+    play('sense');
+  },
+  fighterKey(d) { const s = current(); s.k = d.v; s.digits = ''; render(); },
+  endBattle: () => open('confirm', { title: 'End the battle?', text: 'The enemies go away and status effects end. HP, MP and used items stay as they are now. No gil is added.', yes: 'End it', run: () => change(battleOver) }),
+  cancelBattle: () => askCancel('Cancel the battle?', 'Cancel battle'),
+  collect() {
+    const n = loot();
+    change(() => { S.gil += n; battleOver(); });
+    play('buy'); float('gil', `+${n}`, 'gold'); toast(`You got ${n} gil!`);
+  },
+
+  bagTab(d) { ui.bag = d.v; render(); },
+  thing: d => open('thing', { n: d.n }),
+  qty: d => change(() => addBag(d.n, +d.d)),
+  addThing: () => open('addThing'),
+  give(d) { change(() => addBag(d.n, 1)); play('tap'); },
+  use: d => useItem(d.n, d.id),
+
+  shopMode(d) { ui.shop = d.v; render(); },
+  shopCat(d) { ui.cat = d.v; render(); },
+  who(d) { ui.who = d.v; render(); },
+  stockAll: d => change(() => Object.values(byName).filter(x => x.cat === ui.cat && x.cost !== 0 && price(x.name) !== null && (x.cat !== 'weapon' || ui.who === 'all' || x.who === ui.who))
+    .forEach(x => { if (d.v) S.stock[x.name] = true; else delete S.stock[x.name]; })),
+  buy(d) {
+    if (!S.stock[d.n]) { play('no'); return toast('Sold out today!'); }
+    open('buy', { n: d.n, q: 1 });
+  },
+  sell: d => open('sell', { n: d.n, q: 1 }),
+  count(d) { const s = current(); s.q = clamp(s.q + +d.d, 1, s.type === 'sell' ? have(s.n) : 99); render(); },
+  doBuy(d) {
+    const { n, q } = current(), cost = price(n) * q;
+    if (cost > S.gil) { play('no'); return toast('Not enough gil!'); }
+    change(() => { S.gil -= cost; addBag(n, q); if (d.eq) equip(byName[n].who, n); ui.stack = []; });
+    play('buy'); float('gil', `-${cost}`, 'gold');
+    toast(d.eq ? `${S.chars[byName[n].who].name} equipped ${n}!` : `You got ${n}${q > 1 ? ` ×${q}` : ''}!`);
+  },
+  doSell() {
+    const { n, q } = current(), get = sellPrice(n) * q;
+    change(() => { S.gil += get; addBag(n, -q); ui.stack = []; });
+    play('sell'); float('gil', `+${get}`, 'gold'); toast(`Sold for ${get} gil!`);
+  },
+
+  backup() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' }));
+    a.download = `mistara-save-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
+  restore: () => $('#file').click(),
+  newGame: () => open('confirm', { title: 'Start a new game?', text: 'Levels, gear, gil and notes all go back to the start. You can tap undo right after if you change your mind.', yes: 'Start over', run: () => { change(() => { S = newGame(); ui.stack = []; ui.tab = 'party'; }); } }),
+  yes: () => current().run(),
+};
+const toggle = (list, x) => list.includes(x) ? list.splice(list.indexOf(x), 1) : list.push(x);
+
+const changes = {
+  gm(el) { ui.gm = el.checked; render(); },
+  hideOut: el => change(() => { S.hideOut = el.checked; }),
+  sound(el) { S.sound = el.checked; store(); play('tap'); },
+  stock: el => change(() => {
+    if (el.checked && price(el.dataset.n) === null) S.prices[el.dataset.n] = 100;
+    if (el.checked) S.stock[el.dataset.n] = true; else delete S.stock[el.dataset.n];
+  }),
+  name: el => change(() => { S.chars[el.dataset.id].name = el.value.trim() || D.characters.find(c => c.id === el.dataset.id).name; }),
+};
+
+/* ---------- Start ---------- */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el) return el.disabled || acts[el.dataset.act](el.dataset);
+  if (e.target.id === 'shade') close();
+});
+document.addEventListener('change', e => changes[e.target.dataset.change]?.(e.target));
+document.addEventListener('input', e => {
+  if (e.target.id === 'notes') { S.notes = e.target.value; store(); }
+  if (e.target.id === 'find') { current().find = e.target.value; render(); const f = $('#find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && ui.stack.length) close();
+  const s = current();
+  if (s && 'digits' in s && !e.target.matches('input,textarea') && (/^\d$/.test(e.key) || e.key === 'Backspace')) return acts.key({ k: e.key === 'Backspace' ? '←' : e.key });
+  if (e.key === 'Enter' && s?.type === 'roll' && !e.target.matches('button')) acts.rolled();
+});
+$('#file').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const loaded = fixSave(JSON.parse(await file.text()));
+    change(() => { S = loaded; ui.stack = []; ui.action = null; });
+    toast('Backup loaded!');
+  } catch { play('no'); toast("That isn't a Mistara backup file"); }
+});
+/* The phone's back button closes a pop-up, then goes to the party page, before leaving the app. */
+history.pushState(null, '');
+addEventListener('popstate', () => {
+  if (!ui.stack.length && ui.tab === 'party') return history.back();
+  history.pushState(null, '');
+  if (ui.stack.length || ui.action) return close();
+  acts.tab({ v: 'party' });
+});
+
+(async () => {
+  try {
+    await Promise.all(FILES.map(async f => {
+      const r = await fetch(`data/${f}.json`);
+      if (!r.ok) throw new Error(`data/${f}.json is missing`);
+      try { D[f] = await r.json(); } catch (err) { throw new Error(`data/${f}.json has a typo: ${err.message}`); }
+    }));
+  } catch (err) {
+    const local = location.protocol === 'file:';
+    $('#screen').innerHTML = `<div class="win pad"><h2>Uh oh!</h2><p>${local ? 'This app has to be opened from its web address, not as a file.' : esc(err.message)}</p></div>`;
+    return;
+  }
+  for (const [file, cat] of [['items', 'item'], ['weapons', 'weapon'], ['armor', 'armor']]) for (const x of D[file]) byName[x.name] = { ...x, cat };
+  for (const e of [...D.enemies, ...D.bosses]) foes[e.name] = e;
+  order = Object.fromEntries(Object.keys(byName).map((n, i) => [n, i]));
+  const saved = localStorage.getItem(SAVE_KEY);
+  try { S = saved ? fixSave(JSON.parse(saved)) : newGame(); } catch {
+    localStorage.setItem(`${SAVE_KEY}-broken`, saved); // keep the old one, just in case
+    S = newGame();
+  }
+  store();
+  render();
+  navigator.storage?.persist?.();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

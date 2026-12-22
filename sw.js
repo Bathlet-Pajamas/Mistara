@@ -1,0 +1,29 @@
+/* Uses the newest files when there is internet, and the last saved copy when there isn't. */
+const CACHE = 'mistara-files';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'battle.js', 'sprites.js', 'font.woff', 'manifest.webmanifest',
+  'icon-192.png', 'icon-512.png',
+  ...['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'].map(n => `data/${n}.json`)];
+
+self.addEventListener('install', e => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
+});
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const saved = () => cache.match(e.request, { ignoreSearch: true });
+    const slow = new AbortController();
+    const timer = setTimeout(() => slow.abort(), 4000); // weak signal: don't leave the table waiting
+    try {
+      const fresh = await fetch(e.request.url, { cache: 'no-cache', signal: slow.signal });
+      if (fresh.ok) await cache.put(e.request, fresh.clone());
+      return fresh.ok ? fresh : (await saved()) || fresh;
+    } catch (err) {
+      return (await saved()) || Response.error();
+    } finally {
+      clearTimeout(timer);
+    }
+  })());
+});
