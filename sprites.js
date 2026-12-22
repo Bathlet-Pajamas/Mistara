@@ -51,6 +51,7 @@ const ICONS = {
   shield: 'kkkkkkkk|kaaccaak|kaaccaak|kcccccck|kaaccaak|.kaccak.|..kaak..|...kk...',
   coin: '..kkkk..|.kyyyyk.|kywwyyyk|kywyyook|kyyyyook|kyyyoook|.kooook.|..kkkk..',
   book: 'kkkkkkk.|kaaaakwk|kayyakwk|kayyakwk|kaaaakwk|kkkkkkwk|.kwwwwwk|..kkkkkk',
+  map: 'kkkkkkkk|kaaakaak|kaccaaak|kacccaak|kaacaark|kaaaaaak|kakaaaak|kkkkkkkk',
   heart: '.kk..kk.|kaakkaak|kawaaaak|kaaaaaak|.kaaaak.|..kaak..|...kk...|........',
 };
 
@@ -133,7 +134,7 @@ const SCENES = {
       for (let i = 0; i < 70; i++) b.dot(32 + b.rand() * 64, 62 + b.rand() * 25, 2, 2, b.rand() < .6 ? '#ffe35c' : '#ffffff');
     },
   },
-  'Shinra Lab': {
+  'Dorfer Lab': {
     sky: ['#26304a', '#2d3856', '#344062', '#3b496e'], ground: ['#8b97b0', '#707c96'], floor: 'tiles',
     draw(b) {
       for (let x = 0; x < 128; x += 16) b.dot(x, 0, 1, 54, '#1c2438');

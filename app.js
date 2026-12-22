@@ -49,6 +49,7 @@ function newGame() {
 /** Old saves and backups get any newer fields filled in. */
 function fixSave(old) {
   if (!old || typeof old !== 'object' || !old.chars || typeof old.bag !== 'object') throw new Error('Not a save file');
+  old = JSON.parse(JSON.stringify(old).replace(/Shinra/g, 'Dorfer')); // the old name, from saves made before the change
   const base = newGame();
   const out = { ...base, ...old, chars: {} };
   for (const id in base.chars) out.chars[id] = { ...base.chars[id], ...old.chars[id] };
@@ -404,6 +405,8 @@ const screens = {
 
   battle: () => battleScreen(),
 
+  map: () => mapScreen(),
+
   bag() {
     const list = Object.keys(S.bag).filter(n => byName[n]?.cat === ui.bag);
     const [chips, names] = filtered(ui.bag, ui.bag, sortThings([...list]));
@@ -474,6 +477,8 @@ const effects = (r, key) => !r.boosts.length && !r.regrow ? '' : `<h3>Effects</h
 
 const sheets = {
   num: s => [target(s.key).title, keypad(s.key)],
+
+  place: s => placeSheet(s),
 
   fighter(s) {
     const c = S.chars[s.id], k = s.k || 'hp';
@@ -636,7 +641,7 @@ function close() {
 }
 
 /* ---------- Draw everything ---------- */
-const NAV = [['party', 'Party', 'heart', '#ff5d7a'], ['battle', 'Battle', 'sword', '#fff'], ['bag', 'Bag', 'bag', '#d99a55'], ['shop', 'Shop', 'coin', '#ffd23f'], ['menu', 'Menu', 'book', '#8f4fd0']];
+const NAV = [['party', 'Party', 'heart', '#ff5d7a'], ['battle', 'Battle', 'sword', '#fff'], ['map', 'Map', 'map', '#3fa9dc'], ['bag', 'Bag', 'bag', '#d99a55'], ['shop', 'Shop', 'coin', '#ffd23f'], ['menu', 'Menu', 'book', '#8f4fd0']];
 let shown = '';
 function render() {
   if (S.foes.length) ui.tab = 'battle'; // a battle keeps you on its page, even after an undo or a restart
@@ -644,7 +649,9 @@ function render() {
     <button type="button" class="btn small note${S.music && S.volume ? '' : ' mute'}" data-act="music" aria-label="Music and sound">♪</button>
     <button type="button" class="btn small" data-act="undo" ${undo.length ? '' : 'disabled'}>Undo</button>`;
   const screen = $('#screen');
+  keepMapSpot();
   screen.innerHTML = screens[ui.tab]();
+  if (ui.tab === 'map') readyMap();
   if (shown !== ui.tab) { screen.scrollTop = 0; shown = ui.tab; }
   $('#nav').innerHTML = NAV.map(([id, label, icon, color]) =>
     `<button type="button" data-act="tab" data-v="${id}" ${S.foes.length && id !== 'battle' ? 'class="locked"' : ''} ${ui.tab === id ? 'aria-current="page"' : ''}>${img(icon, color, '#ffd23f', 'icon')}<span>${label}</span></button>`).join('');
@@ -745,6 +752,8 @@ const acts = {
     ui.tab = d.v; ui.stack = []; ui.action = null; play('tap'); render();
   },
   close() { close(); },
+  place(d) { play('tap'); open('place', { id: d.id }); },
+  mapZoom(d) { play('tap'); zoomMap(mapView.now * (d.d > 0 ? 1.6 : 1 / 1.6)); },
   undo() {
     if (!undo.length) return;
     const { notes, sound, music, volume, game } = S;
