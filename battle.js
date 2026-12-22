@@ -66,7 +66,7 @@ function moveFrom(actor, [name, kind, element, text]) {
   return a;
 }
 function spellFrom(actor, x) {
-  const a = { actor, name: x.name, line: x.kind === 'skill' ? '' : x.line, text: x.text || '', mp: x.mp, power: x.power || 0, hits: 1, count: 1, element: x.line in ELEMENT ? x.line : '', aim: 'enemy', kind: 'mag' };
+  const a = { actor, name: x.name, line: x.kind === 'skill' ? '' : x.line, tier: x.tier, text: x.text || '', mp: x.mp, power: x.power || 0, hits: 1, count: 1, element: x.line in ELEMENT ? x.line : '', aim: 'enemy', kind: 'mag' };
   if (x.kind === 'cure') Object.assign(a, { kind: 'cure', aim: 'friend' });
   if (x.kind === 'heal') Object.assign(a, { kind: 'use', aim: 'friend', use: { cure: x.name === 'Heal' ? 'one' : 'all' }, all: /WHOLE/.test(x.text) });
   if (x.line === 'Regrow') Object.assign(a, { kind: 'use', aim: 'friend', use: { regrow: 3 } });
@@ -192,7 +192,7 @@ function armorTrick(text, element) {
 }
 /** The best protection a hero has from an element, and where it comes from: their armor or a linked Elemental in it. */
 function guard(t, element) {
-  const linked = element && elementsIn(t.id, 'armor').includes(element) ? t.ref.magic.Elemental : 0;
+  const linked = element && Math.max(0, ...elementLinks(t.id, 'armor').filter(l => energyOf(l.line) === element).map(l => l.lv));
   const all = [[armorTrick(byName[t.ref.armor]?.text, element), t.ref.armor], [linked > 1 ? 'absorb' : linked ? 'half' : '', `Elemental ${element}`]];
   return ['absorb', 'none', 'half'].map(k => all.find(x => x[0] === k)).find(Boolean) || ['', ''];
 }
@@ -323,12 +323,12 @@ function battleScreen() {
     ${ui.tools && S.foes.length ? `<div class="row">${btn('pickFoes', '+ Enemy')}${btn('endBattle', 'End battle', {}, 'red')}
       <label class="check"><input type="checkbox" data-change="gm" ${ui.gm ? 'checked' : ''}> Show enemy secrets</label></div>` : ''}`;
 }
-const hasAll = a => a.line && !a.all && allLines(who(a.actor).id).includes(a.line);
+const hasAll = a => a.line && !a.all && allsFor(who(a.actor).id, a.line, a.tier).length > 0;
 function turnBar(now, aiming) {
   if (!now) return '';
   if (aiming) {
     const left = aiming.count - aiming.targets.length;
-    return `<section class="win turnbar aim"><p><strong>${esc(aiming.name)}</strong><span>${left > 1 ? `Pick ${left} targets!` : 'Pick a target!'}</span></p>${hasAll(aiming) ? btn('castAll', `Everyone!<br><small>All ×${allLeft(who(aiming.actor).id, aiming.line)}</small>`, {}, `gold${allLeft(who(aiming.actor).id, aiming.line) ? '' : ' off'}`) : ''}${btn('cancel', 'Cancel')}</section>`;
+    return `<section class="win turnbar aim"><p><strong>${esc(aiming.name)}</strong><span>${left > 1 ? `Pick ${left} targets!` : 'Pick a target!'}</span></p>${hasAll(aiming) ? btn('castAll', `Everyone!<br><small>All ×${allLeft(who(aiming.actor).id, aiming.line, aiming.tier)}</small>`, {}, `gold${allLeft(who(aiming.actor).id, aiming.line, aiming.tier) ? '' : ' off'}`) : ''}${btn('cancel', 'Cancel')}</section>`;
   }
   const w = who(now), hints = w.ref.status.filter(s => s !== 'Poison').map(s => `${s}: ${STATUS[s][1]}`);
   return `<section class="win turnbar" style="--c:${w.color}">
@@ -359,7 +359,7 @@ const battleSheets = {
   magic(s) {
     const w = who(s.key), list = magicOf(w.id);
     return ['Magic', `<p class="dim">${w.ref.mp} MP left</p><div class="list">${list.map((x, i) => `<button type="button" class="thing ${x.mp > w.ref.mp ? 'poor' : ''}" data-act="castGo" data-key="${s.key}" data-i="${i}">
-      <span class="main">${orb(x.line)}<span class="info"><strong>${esc(x.name)}</strong><span class="desc">${esc(x.text)}${x.power ? ` <b>+${x.power}</b>` : ''}</span></span></span><span class="side"><b>${x.mp} MP</b>${x.kind !== 'skill' && allLines(w.id).includes(x.line) ? `<small>All ×${allLeft(w.id, x.line)}</small>` : ''}</span></button>`).join('') || '<p class="empty">No magic yet. Teach some on the Party page.</p>'}</div>`];
+      <span class="main">${orb(x.line)}<span class="info"><strong>${esc(x.name)}</strong><span class="desc">${esc(x.text)}${x.power ? ` <b>+${x.power}</b>` : ''}</span></span></span><span class="side"><b>${x.mp} MP</b>${x.kind !== 'skill' && allsFor(w.id, x.line, x.tier).length ? `<small>All ×${allLeft(w.id, x.line, x.tier)}</small>` : ''}</span></button>`).join('') || '<p class="empty">No magic yet. Put a mistara in a slot on the Party page.</p>'}</div>`];
   },
   summons(s) {
     const w = who(s.key);
@@ -500,7 +500,7 @@ const battleActs = {
   /** All mistara: the same magic, but on everyone it could be used on. */
   castAll() {
     const a = ui.action, side = who(a.actor).hero;
-    if (!allLeft(who(a.actor).id, a.line)) { play('no'); return toast('No Alls left this battle'); }
+    if (!allLeft(who(a.actor).id, a.line, a.tier)) { play('no'); return toast('No Alls left this battle'); }
     a.targets = a.options.filter(k => a.aim === 'enemy' || who(k).hero === side);
     a.useAll = true;
     announce(a);

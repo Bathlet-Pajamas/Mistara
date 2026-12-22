@@ -37,12 +37,13 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function newGame() {
   return {
     version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
+    orbs: {}, nextOrb: 1,
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
     chars: Object.fromEntries(D.characters.map((c, i) => [c.id, {
       name: c.name, active: i < 3, level: 1, exp: 0, hp: c.levels[0].hp, mp: c.levels[0].mp, addHp: 0, addMp: 0, addMods: [0, 0, 0, 0],
-      weapon: c.weapon, armor: c.armor, magic: {}, skills: [], status: [], boosts: [], regrow: 0, alls: {}, sockets: { weapon: [], armor: [] },
+      weapon: c.weapon, armor: c.armor, skills: [], status: [], boosts: [], regrow: 0, alls: {}, sockets: { weapon: [], armor: [] },
     }])),
   };
 }
@@ -60,6 +61,7 @@ function fixSave(old) {
     if (!byName[c.weapon]) c.weapon = '';
     if (!byName[c.armor]) c.armor = '';
   }
+  fixOrbs(out, !old.orbs);
   return out;
 }
 function store() {
@@ -178,35 +180,36 @@ function rollDrops() {
 }
 const dropList = () => Object.entries((S.drops || []).reduce((o, n) => ({ ...o, [n]: (o[n] || 0) + 1 }), {}));
 
-const spellsOf = id => D.spells.flatMap(l => l.spells.slice(0, S.chars[id].magic[l.line] || 0).map(s => ({ ...s, line: l.line, kind: l.kind })));
+const spellsOf = id => D.spells.flatMap(l => l.spells.slice(0, levelOf(id, l.line)).map((s, i) => ({ ...s, tier: i + 1, line: l.line, kind: l.kind })));
 
-/** Working pairs in a hero's gear: {slot: 'weapon', support: 'All', line: 'Fire'}. */
+/** Working pairs in a hero's gear: {slot: 'weapon', support: 'All', lv: 2, line: 'Fire', lineLv: 3}. */
 function links(id) {
   const c = S.chars[id], out = [];
   for (const slot of ['weapon', 'armor']) {
     let n = 0;
     for (const kind of byName[c[slot]]?.slots || '') {
-      const [a, b] = c.sockets[slot].slice(n, n + 2);
+      const [a, b] = c.sockets[slot].slice(n, n + 2).map(o => S.orbs[o]);
       n += kind === 'P' ? 2 : 1;
-      if (kind === 'P') for (const [support, line] of [[a, b], [b, a]]) if (support in SUPPORT && line && !(line in SUPPORT)) out.push({ slot, support, line });
+      if (kind === 'P' && a && b) for (const [sup, x] of [[a, b], [b, a]]) if (sup.n in SUPPORT && !(x.n in SUPPORT)) out.push({ slot, support: sup.n, lv: sup.lv, line: x.n, lineLv: x.lv });
     }
   }
   return out;
 }
-/** How many more times this battle a hero can use a magic on everyone. Two linked pairs give twice the uses. */
-const allLeft = (id, line) => Math.max(0, links(id).filter(l => l.support === 'All' && l.line === line).length * (S.chars[id].magic.All || 0) - (S.chars[id].alls[line] || 0));
-const allLines = id => S.chars[id].magic.All ? [...new Set(links(id).filter(l => l.support === 'All' && S.chars[id].magic[l.line] && !(l.line in SUMMONS)).map(l => l.line))] : [];
+/** Linked Alls that work for a magic. The magic next to the All has to be strong enough for the spell (its tier). */
+const allsFor = (id, line, tier = 1) => links(id).filter(l => l.support === 'All' && l.line === line && l.lineLv >= tier && !(line in SUMMONS));
+/** How many more times this battle a hero can use a magic on everyone. Two linked pairs add up. */
+const allLeft = (id, line, tier) => Math.max(0, allsFor(id, line, tier).reduce((n, l) => n + l.lv, 0) - (S.chars[id].alls[line] || 0));
+const allLines = id => [...new Set(links(id).map(l => l.line).filter(n => allsFor(id, n).length))];
 /** The energy inside a mistara: Fire is Fire, and so is Ifrit. */
 const energyOf = line => line in ELEMENT ? line : SUMMONS[line]?.element || '';
-const elementsIn = (id, slot) => S.chars[id].magic.Elemental ? [...new Set(links(id).filter(l => l.slot === slot && l.support === 'Elemental').map(l => energyOf(l.line)).filter(Boolean))] : [];
-const summonsOf = id => Object.keys(SUMMONS).filter(n => S.chars[id].magic[n]);
-/** How many more times this battle a hero can call a summon. */
-const callsLeft = (id, n) => Math.max(0, (S.chars[id].magic[n] || 0) - (S.chars[id].alls[n] || 0));
-function linkText(id, { slot, support, line }) {
-  const m = S.chars[id].magic, lv = m[support];
-  if (!lv) return `Teach ${support} on the Magic tab to use this.`;
+const elementLinks = (id, slot) => links(id).filter(l => l.slot === slot && l.support === 'Elemental' && energyOf(l.line));
+const elementsIn = (id, slot) => [...new Set(elementLinks(id, slot).map(l => energyOf(l.line)))];
+const summonsOf = id => Object.keys(SUMMONS).filter(n => levelOf(id, n));
+/** How many more times this battle a hero can call a summon. Two orbs of the same summon add up. */
+const callsLeft = (id, n) => Math.max(0, worn(id).filter(x => x.n === n).reduce((t, x) => t + x.lv, 0) - (S.chars[id].alls[n] || 0));
+function linkText({ slot, support, lv, line }) {
   if (support === 'All' && line in SUMMONS) return `${line} already hits every enemy, so All does nothing here.`;
-  if (support === 'All') return m[line] ? `${line} can reach everyone, ${lv} ${lv === 1 ? 'time' : 'times'} each battle.` : `Teach ${line} on the Magic tab to use this.`;
+  if (support === 'All') return `${line} can reach everyone, ${lv} ${lv === 1 ? 'time' : 'times'} each battle.`;
   const energy = energyOf(line);
   if (!energy) return line in SUMMONS ? `${line} has no energy for Elemental to use.` : `Elemental only works with ${Object.keys(ELEMENT).join(', ')}.`;
   return slot === 'weapon' ? `Attacks also do ${energy} damage, using MAG ATK.` : lv === 1 ? `${energy} attacks do half damage.` : `${energy} attacks heal instead of hurt.`;
@@ -336,11 +339,12 @@ const heroImg = (id, cls = '') => img(id, ...HERO_ART[id], `${cls}${S.chars[id].
 const foeImg = (f, cls = '') => img(foes[f.name].look[0], foes[f.name].look[1], foes[f.name].look[2], cls);
 const statusTags = list => list.map(s => `<span class="tag" style="--c:${STATUS[s][0]}">${s}</span>`).join('');
 const orb = line => `<i class="orb${line ? '' : ' hollow'}" style="--c:${ORB[line] || '#fff'}"></i>`;
-/** Slots as sockets; a bar joins linked pairs. Filled from the character's socket list. */
+/** Slots as sockets; a bar joins linked pairs. Filled from the character's socket list of orb numbers. */
 function slots(code, filled = []) {
   let n = 0;
+  const one = () => orb(S.orbs[filled[n++]]?.n);
   if (!code) return '<span class="dim">No slots</span>';
-  return `<span class="slots">${[...code].map(s => s === 'P' ? `<span class="pair">${orb(filled[n++])}${orb(filled[n++])}</span>` : orb(filled[n++])).join('')}</span>`;
+  return `<span class="slots">${[...code].map(s => s === 'P' ? `<span class="pair">${one()}${one()}</span>` : one()).join('')}</span>`;
 }
 const slotCount = code => [...(code || '')].reduce((n, s) => n + (s === 'P' ? 2 : 1), 0);
 function thingImg(n) {
@@ -408,10 +412,12 @@ const screens = {
   map: () => mapScreen(),
 
   bag() {
+    const top = `<h2 class="title">${img('bag', '#d99a55', '#ffd23f', 'icon')}Bag</h2>${tabs('bagTab', ui.bag, [...CATS, ['orb', 'Mistara']])}`;
+    if (ui.bag === 'orb') return top + orbBag();
     const list = Object.keys(S.bag).filter(n => byName[n]?.cat === ui.bag);
     const [chips, names] = filtered(ui.bag, ui.bag, sortThings([...list]));
     const worth = list.reduce((n, x) => n + sellPrice(x) * have(x), 0);
-    return `<h2 class="title">${img('bag', '#d99a55', '#ffd23f', 'icon')}Bag</h2>${tabs('bagTab', ui.bag, CATS)}${chips}
+    return `${top}${chips}
       <div class="list win">${list.length ? names.map(n => thingRow(n, 'thing', `<span class="side"><b class="qty">×${have(n)}</b><small>Sells ${sellPrice(n) || '-'}</small></span>`)).join('')
         : `<p class="empty">${ui.bag === 'item' ? 'No items yet. Find some treasure!' : `No spare ${ui.bag === 'weapon' ? 'weapons' : 'armor'}. Old gear goes here when you change it.`}</p>`}</div>
       <div class="row">${btn('addThing', '+ Add', {}, 'green')}${worth ? `<span class="dim">Worth ${worth} gil in all</span>` : ''}</div>`;
@@ -565,23 +571,9 @@ const sheets = {
       ${c[s.slot] ? `<div class="row">${btn('unequip', `Take off ${esc(c[s.slot])}`, { id: s.id, slot: s.slot })}</div>` : ''}`];
   },
 
-  socket(s) {
-    const c = S.chars[s.id], known = [...D.spells.map(l => l.line), ...Object.keys(SUPPORT), ...Object.keys(SUMMONS)].filter(n => c.magic[n]);
-    return ['Put in a mistara', `${known.length ? '' : `<p class="empty">${esc(c.name)} hasn't learned any mistara yet.</p>`}
-      <div class="chips orbs">${known.map(n => `<button type="button" class="chip" data-act="setSocket" data-v="${n}">${orb(n)}${n}</button>`).join('')}
-      <button type="button" class="chip" data-act="setSocket" data-v="">${orb('')}Empty</button></div>
-      <div class="row">${btn('teach', 'Teach magic', { id: s.id }, 'green wide')}</div>`];
-  },
-
   teach(s) {
     const c = S.chars[s.id], id = s.id, old = c.skills[s.edit] || {};
-    return [`Teach ${c.name}`, `${D.spells.map(l => {
-      const lv = c.magic[l.line] || 0;
-      return `<div class="row spread learn"><span>${orb(lv ? l.line : '')}<span><b>${l.line}</b><small>${lv ? esc(l.spells.slice(0, lv).map(x => x.name).join(', ')) : 'Not learned'}</small></span></span>${stepper('learn', lv, { id, line: l.line })}</div>`;
-    }).join('')}
-      <h3>Linked mistara</h3>${Object.entries(SUPPORT).map(([n, x]) => `<div class="row spread learn"><span>${orb(c.magic[n] ? n : '')}<span><b>${n}</b><small>${c.magic[n] ? x.level(c.magic[n]) : x.note}</small></span></span>${stepper('learn', c.magic[n] || 0, { id, line: n })}</div>`).join('')}
-      <h3>Summons</h3>${Object.entries(SUMMONS).map(([n, x]) => `<div class="row spread learn"><span>${summonImg(n)}<span><b>${n}</b><small>${x.mp} MP, ${x.element} +${x.power}${c.magic[n] ? `<br>${c.magic[n]} each battle` : ''}</small></span></span>${stepper('learn', c.magic[n] || 0, { id, line: n })}</div>`).join('')}
-      <h3>Enemy skills</h3>${c.skills.map((k, i) => `<div class="row spread learn"><span>${orb(k.element)}<span><b>${esc(k.name)}</b><small>${k.mp} MP, damage +${k.power || 0}${k.element ? `, ${k.element}` : ''}</small></span></span><span class="stepper">${btn('editSkill', 'Edit', { i }, 'small')}${btn('dropSkill', 'Remove', { id, i }, 'small')}</span></div>`).join('')}
+    return [`${c.name}'s enemy skills`, `<p class="dim">Skills learned from enemies. They don't need a mistara.</p>${c.skills.map((k, i) => `<div class="row spread learn"><span>${orb(k.element)}<span><b>${esc(k.name)}</b><small>${k.mp} MP, damage +${k.power || 0}${k.element ? `, ${k.element}` : ''}</small></span></span><span class="stepper">${btn('editSkill', 'Edit', { i }, 'small')}${btn('dropSkill', 'Remove', { id, i }, 'small')}</span></div>`).join('')}
       <div class="skill-add"><label class="wide">${old.name ? 'Change skill' : 'New skill'}<input id="skillName" placeholder="Skill name" maxlength="24" value="${esc(old.name || '')}"></label>
         <label>MP cost<input id="skillMp" type="number" inputmode="numeric" min="0" placeholder="0" value="${old.mp ?? ''}"></label>
         <label>Damage +<input id="skillPower" type="number" inputmode="numeric" min="0" placeholder="0" value="${old.power ?? ''}"></label>
@@ -589,6 +581,8 @@ const sheets = {
         ${btn('addSkill', old.name ? 'Save skill' : 'Add skill', { id }, 'green')}</div>
       <div class="row">${btn('close', 'Done', {}, 'gold wide')}</div>`];
   },
+
+  ...orbSheets,
 
   confirm: s => [s.title, `<p>${esc(s.text)}</p><div class="row">${btn('close', s.no || 'Cancel')}${btn('yes', s.yes, {}, 'red')}</div>`],
 
@@ -604,15 +598,12 @@ const sheets = {
         <div class="row">${btn('toggleActive', c.active ? 'Rest at camp' : 'Join the party', { id }, c.active ? '' : 'green')}</div>`,
       gear: () => ['weapon', 'armor'].map(slot => {
         const x = byName[c[slot]];
-        let n = 0;
-        const socket = () => `<button type="button" data-act="socket" data-id="${id}" data-slot="${slot}" data-i="${n}" aria-label="Slot ${n + 1}">${orb(c.sockets[slot][n++])}</button>`;
         return `<section class="equip"><h3>${slot === 'weapon' ? 'Weapon' : 'Armor'}</h3><button type="button" class="thing" data-act="gearPick" data-id="${id}" data-slot="${slot}">
           <span class="main">${x ? thingImg(c[slot]) : ''}<span class="info"><strong>${esc(c[slot] || 'Nothing')}</strong>${x ? `<span class="desc"><span class="bonus">PHY <b>+${x.phy}</b></span> <span class="bonus">MAG <b>+${x.mag}</b></span> ${esc(x.text || '')}</span>` : ''}</span></span><span class="side"><b>Change</b></span></button>
-          ${x && x.slots ? `<div class="slots sockets">${[...x.slots].map(k => k === 'P' ? `<span class="pair">${socket()}${socket()}</span>` : socket()).join('')}</div>` : ''}
-          ${links(id).filter(l => l.slot === slot).map(l => `<p class="remind"><b>${l.support} + ${l.line}:</b> ${linkText(id, l)}</p>`).join('')}</section>`;
-      }).join('') + '<p class="dim">Tap a slot to put a mistara in it. All and Elemental need two slots joined by a bar, with a magic in the other one. Only mistara this hero has learned can go in. Teach more on the Magic tab.</p>',
-      magic: () => `<div class="list">${magicOf(id).map(x => `<div class="thing"><span class="main">${orb(x.line)}<span class="info"><strong>${esc(x.name)}</strong><span class="desc">${esc(x.text)}${x.power ? ` <b>+${x.power}</b>` : ''}</span></span></span><span class="side"><b>${x.mp} MP</b></span></div>`).join('') + Object.entries(SUPPORT).filter(([n]) => c.magic[n]).map(([n, x]) => `<div class="thing"><span class="main">${orb(n)}<span class="info"><strong>${n}</strong><span class="desc">${x.level(c.magic[n])}. ${x.note}</span></span></span></div>`).join('') + summonsOf(id).map(n => `<div class="thing"><span class="main">${summonImg(n)}<span class="info"><strong>${n}</strong><span class="desc">${calls(c.magic[n])}. ${esc(SUMMONS[n].text)} <b>+${SUMMONS[n].power}</b></span></span></span><span class="side"><b>${SUMMONS[n].mp} MP</b></span></div>`).join('') || '<p class="empty">No magic yet.</p>'}</div>
-        <div class="row">${btn('teach', 'Teach magic', { id }, 'green wide')}</div>`,
+          ${slotButtons(id, slot, (k, i) => `data-act="socket" data-id="${id}" data-slot="${k}" data-i="${i}"`)}
+          ${links(id).filter(l => l.slot === slot).map(l => `<p class="remind"><b>${l.support} + ${l.line}:</b> ${linkText(l)}</p>`).join('')}</section>`;
+      }).join('') + (worn(id).length ? `<div class="row">${btn('orbsOff', 'Take off all mistara', { id }, 'wide')}</div>` : '') + '<p class="dim">Tap a slot to put a mistara in it. A hero can use the magic in their slots. All and Elemental need two slots joined by a bar, with a magic in the other one.</p>',
+      magic: () => magicTab(id),
       exp: () => {
         const top = c.level >= MAX_LEVEL;
         return `<div class="exp-now"><strong>Level ${c.level}</strong>${expBar(id)}<p>${top ? 'Top level! Nothing left to learn.' : `<b>${EXP.need(c.level) - c.exp}</b> more exp to reach level ${c.level + 1}`}</p></div>
@@ -744,6 +735,7 @@ function useItem(n, id) {
 
 const acts = {
   ...battleActs,
+  ...orbActs,
   tab(d) {
     if (S.foes.length && d.v !== 'battle') { // no wandering off in the middle of a fight
       play('no');
@@ -804,15 +796,6 @@ const acts = {
   clearEffects: d => change(() => { const w = who(d.key); w.ref.boosts = []; w.ref.regrow = 0; }),
   foeStatus: d => change(() => toggle(foe(d.id).status, d.s)),
   teach: d => open('teach', { id: d.id }),
-  learn(d) {
-    const l = D.spells.find(x => x.line === d.line), sup = SUPPORT[d.line] || SUMMONS[d.line], c = S.chars[d.id], was = c.magic[d.line] || 0, lv = clamp(was + +d.d, 0, sup ? sup.max : l.spells.length);
-    if (lv === was) return;
-    change(() => { c.magic[d.line] = lv; });
-    if (lv > was) {
-      play('level');
-      banner({ title: sup ? `${d.line}!` : `${l.spells[lv - 1].name}!`, sub: sup ? sup.level(lv) : `${c.name} learned a new spell`, color: ORB[d.line], art: d.line in SUMMONS ? summonImg(d.line, 'huge') : `<i class="orb huge" style="--c:${ORB[d.line]}"></i>`, fx: energyOf(d.line) || 'rise' });
-    }
-  },
   addSkill(d) {
     const number = q => clamp(Math.floor(+$(q).value) || 0, 0, 999), s = current(), list = S.chars[d.id].skills;
     const name = $('#skillName').value.trim(), skill = { name, mp: number('#skillMp'), power: number('#skillPower'), element: $('#skillElement').value };
@@ -824,12 +807,11 @@ const acts = {
   dropSkill: d => change(() => { S.chars[d.id].skills.splice(d.i, 1); current().edit = undefined; }),
   gearPick(d) { ui.filter.gear = ''; open('gearPick', { id: d.id, slot: d.slot }); },
   equip(d) {
+    const spare = loose().length;
     change(() => { equip(d.id, d.n); ui.stack.pop(); });
-    play('buy'); toast(`${S.chars[d.id].name} equipped ${d.n}!`);
+    play('buy'); toast(`${S.chars[d.id].name} equipped ${d.n}!${loose().length > spare ? ' Extra mistara went to the bag.' : ''}`);
   },
   unequip: d => change(() => { const c = S.chars[d.id]; addBag(c[d.slot], 1); c[d.slot] = ''; c.sockets[d.slot] = []; ui.stack.pop(); }),
-  socket: d => open('socket', { id: d.id, slot: d.slot, i: +d.i }),
-  setSocket(d) { const s = current(); change(() => { const list = S.chars[s.id].sockets[s.slot]; while (list.length < s.i) list.push(''); list[s.i] = d.v; ui.stack.pop(); }); play('tap'); },
 
   music() { if (current()?.type !== 'music') open('music'); },
   hear(d) { if (!S.music) { play('no'); return toast('Turn the music on first'); } current().hear = d.k; render(); },
@@ -879,7 +861,7 @@ const acts = {
   bagTab(d) { ui.bag = d.v; render(); },
   thing: d => open('thing', { n: d.n }),
   qty: d => change(() => addBag(d.n, +d.d)),
-  addThing: () => open('addThing'),
+  addThing: () => open(ui.bag === 'orb' ? 'newOrbs' : 'addThing'),
   give(d) { change(() => addBag(d.n, 1)); play('tap'); },
   use: d => useItem(d.n, d.id),
 
