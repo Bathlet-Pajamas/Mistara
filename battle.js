@@ -464,7 +464,7 @@ function tossDice(s, sides) {
     render();
   }, last + 150);
 }
-const magicOf = id => [...spellsOf(id), ...S.chars[id].skills.map(k => ({ ...k, line: k.element || '', kind: 'skill', text: k.element ? `Enemy skill, ${k.element}` : 'Enemy skill' }))];
+const magicOf = id => [...spellsOf(id), ...(levelOf(id, ENEMY) ? S.skills : []).map(k => ({ ...k, line: k.element || '', kind: 'skill', text: k.element ? `Enemy skill, ${k.element}` : 'Enemy skill' }))];
 function gagged(w) {
   const s = ['Silence', 'Frog'].find(x => w.ref.status.includes(x));
   if (s) { play('no'); toast(s === 'Frog' ? `Ribbit! ${w.name} can't cast as a frog` : `${w.name} is Silenced and can't cast`); }

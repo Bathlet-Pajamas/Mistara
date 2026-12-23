@@ -6,7 +6,7 @@ const STATUS = {
   Blind: ['#8d93b5', 'PHY attacks do half'], Silence: ['#ff9ad5', "Can't cast spells"], Frog: ['#52c94f', 'Ribbit!'],
 };
 const ELEMENT = { Lightning: '#ffd23f', Fire: '#ff6a2b', Ice: '#7fdcff', Wind: '#7dffb0', Earth: '#d99a55' };
-const ORB = { ...ELEMENT, Cure: '#4be38a', Heal: '#ff9ad5', Regrow: '#b6e05c', Resurrect: '#ffffff', All: '#3f6bff', Elemental: '#c86bff', ...Object.fromEntries(Object.keys(SUMMONS).map(n => [n, '#ff3b4d'])) };
+const ORB = { ...ELEMENT, Cure: '#4be38a', Heal: '#ff9ad5', Regrow: '#b6e05c', Resurrect: '#ffffff', All: '#3f6bff', Elemental: '#c86bff', [ENEMY]: '#1fd6c1', ...Object.fromEntries(Object.keys(SUMMONS).map(n => [n, '#ff3b4d'])) };
 /** Mistara that power up the one they are linked to. They only work in a pair of joined slots. */
 const SUPPORT = {
   All: { max: 5, note: 'Lets a linked magic reach everyone.', level: n => `Level ${n}: ${n} ${n === 1 ? 'use' : 'uses'} each battle` },
@@ -37,13 +37,13 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function newGame() {
   return {
     version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
-    orbs: {}, nextOrb: 1,
+    orbs: {}, nextOrb: 1, skills: [],
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
     chars: Object.fromEntries(D.characters.map((c, i) => [c.id, {
       name: c.name, active: i < 3, level: 1, exp: 0, hp: c.levels[0].hp, mp: c.levels[0].mp, addHp: 0, addMp: 0, addMods: [0, 0, 0, 0],
-      weapon: c.weapon, armor: c.armor, skills: [], status: [], boosts: [], regrow: 0, alls: {}, sockets: { weapon: [], armor: [] },
+      weapon: c.weapon, armor: c.armor, status: [], boosts: [], regrow: 0, alls: {}, sockets: { weapon: [], armor: [] },
     }])),
   };
 }
@@ -61,7 +61,7 @@ function fixSave(old) {
     if (!byName[c.weapon]) c.weapon = '';
     if (!byName[c.armor]) c.armor = '';
   }
-  fixOrbs(out, !old.orbs);
+  fixOrbs(out, !old.orbs, !old.skills);
   return out;
 }
 function store() {
@@ -196,7 +196,7 @@ function links(id) {
   return out;
 }
 /** Linked Alls that work for a magic. The magic next to the All has to be strong enough for the spell (its tier). */
-const allsFor = (id, line, tier = 1) => links(id).filter(l => l.support === 'All' && l.line === line && l.lineLv >= tier && !(line in SUMMONS));
+const allsFor = (id, line, tier = 1) => links(id).filter(l => l.support === 'All' && l.line === line && l.lineLv >= tier && !(line in SUMMONS) && line !== ENEMY);
 /** How many more times this battle a hero can use a magic on everyone. Two linked pairs add up. */
 const allLeft = (id, line, tier) => Math.max(0, allsFor(id, line, tier).reduce((n, l) => n + l.lv, 0) - (S.chars[id].alls[line] || 0));
 const allLines = id => [...new Set(links(id).map(l => l.line).filter(n => allsFor(id, n).length))];
@@ -209,6 +209,7 @@ const summonsOf = id => Object.keys(SUMMONS).filter(n => levelOf(id, n));
 const callsLeft = (id, n) => Math.max(0, worn(id).filter(x => x.n === n).reduce((t, x) => t + x.lv, 0) - (S.chars[id].alls[n] || 0));
 function linkText({ slot, support, lv, line }) {
   if (support === 'All' && line in SUMMONS) return `${line} already hits every enemy, so All does nothing here.`;
+  if (support === 'All' && line === ENEMY) return "All doesn't work with Enemy Skill.";
   if (support === 'All') return `${line} can reach everyone, ${lv} ${lv === 1 ? 'time' : 'times'} each battle.`;
   const energy = energyOf(line);
   if (!energy) return line in SUMMONS ? `${line} has no energy for Elemental to use.` : `Elemental only works with ${Object.keys(ELEMENT).join(', ')}.`;
@@ -453,6 +454,7 @@ const screens = {
       <section class="win pad"><h3>Magic book</h3>${D.spells.map(l => `<details><summary>${orb(l.line)}<b>${l.line}</b><small>${esc(l.note)}</small></summary>
         ${l.spells.map(s => `<p class="spell"><b>${esc(s.name)}</b><span>${s.mp} MP${s.power ? ` &nbsp;${l.kind === 'cure' ? 'heals' : 'damage'} +${s.power}` : ''}</span><small>${esc(s.text)}</small></p>`).join('')}</details>`).join('')}
         ${Object.entries(SUPPORT).map(([n, x]) => `<details><summary>${orb(n)}<b>${n}</b><small>${x.note}</small></summary>${[...Array(x.max)].map((_, i) => `<p>${x.level(i + 1)}</p>`).join('')}<p>Goes in a pair of joined slots, next to a magic.${n === 'Elemental' ? ' In a weapon it adds the energy and MAG ATK to every attack.' : ''}</p></details>`).join('')}
+        <details><summary>${orb(ENEMY)}<b>${ENEMY}</b><small>Moves learned from enemies</small></summary><p>Every Enemy Skill mistara knows the same skills. Learn a new one and they all know it.</p></details>
         <h3>Summons</h3>${Object.entries(SUMMONS).map(([n, x]) => `<details><summary>${summonImg(n)}<b>${n}</b><small>${x.element || (n === 'Leviathan' ? 'Water' : 'Pure power')}</small></summary><p class="spell"><b>${x.attack}</b><span>${x.mp} MP &nbsp;damage +${x.power}</span><small>${esc(x.text)}</small></p>${btn('watch', 'Watch', { n }, 'small')}</details>`).join('')}
         <p class="small-text">Summons never miss. A hero can call each one as many times a battle as its level.</p></section>
       <section class="win pad"><h3>Backup file</h3><p class="small-text">The game you're playing saves itself on this device. Clearing Chrome's site data erases it and all five slots, so make a backup file now and then. A backup holds the game you're playing now.</p>
@@ -572,13 +574,13 @@ const sheets = {
   },
 
   teach(s) {
-    const c = S.chars[s.id], id = s.id, old = c.skills[s.edit] || {};
-    return [`${c.name}'s enemy skills`, `<p class="dim">Skills learned from enemies. They don't need a mistara.</p>${c.skills.map((k, i) => `<div class="row spread learn"><span>${orb(k.element)}<span><b>${esc(k.name)}</b><small>${k.mp} MP, damage +${k.power || 0}${k.element ? `, ${k.element}` : ''}</small></span></span><span class="stepper">${btn('editSkill', 'Edit', { i }, 'small')}${btn('dropSkill', 'Remove', { id, i }, 'small')}</span></div>`).join('')}
+    const old = S.skills[s.edit] || {};
+    return ['Enemy skills', `<p class="dim">Every Enemy Skill mistara knows all of these.</p>${S.skills.map((k, i) => skillRow(k, `<span class="stepper">${btn('editSkill', 'Edit', { i }, 'small')}${btn('dropSkill', 'Remove', { i }, 'small')}</span>`)).join('')}
       <div class="skill-add"><label class="wide">${old.name ? 'Change skill' : 'New skill'}<input id="skillName" placeholder="Skill name" maxlength="24" value="${esc(old.name || '')}"></label>
         <label>MP cost<input id="skillMp" type="number" inputmode="numeric" min="0" placeholder="0" value="${old.mp ?? ''}"></label>
         <label>Damage +<input id="skillPower" type="number" inputmode="numeric" min="0" placeholder="0" value="${old.power ?? ''}"></label>
         <label>Energy<select id="skillElement"><option value="">None</option>${Object.keys(ELEMENT).map(e => `<option ${e === old.element ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
-        ${btn('addSkill', old.name ? 'Save skill' : 'Add skill', { id }, 'green')}</div>
+        ${btn('addSkill', old.name ? 'Save skill' : 'Add skill', {}, 'green')}</div>
       <div class="row">${btn('close', 'Done', {}, 'gold wide')}</div>`];
   },
 
@@ -795,16 +797,16 @@ const acts = {
   heroStatus: d => change(() => toggle(S.chars[d.id].status, d.s)),
   clearEffects: d => change(() => { const w = who(d.key); w.ref.boosts = []; w.ref.regrow = 0; }),
   foeStatus: d => change(() => toggle(foe(d.id).status, d.s)),
-  teach: d => open('teach', { id: d.id }),
-  addSkill(d) {
-    const number = q => clamp(Math.floor(+$(q).value) || 0, 0, 999), s = current(), list = S.chars[d.id].skills;
+  teach: () => open('teach'),
+  addSkill() {
+    const number = q => clamp(Math.floor(+$(q).value) || 0, 0, 999), s = current(), list = S.skills;
     const name = $('#skillName').value.trim(), skill = { name, mp: number('#skillMp'), power: number('#skillPower'), element: $('#skillElement').value };
     if (!name) { play('no'); return toast('Give the skill a name'); }
     change(() => { if (list[s.edit]) list[s.edit] = skill; else list.push(skill); s.edit = undefined; });
     play('buy'); toast(`${name} is ready!`);
   },
   editSkill(d) { current().edit = d.i; render(); $('.skill-add').scrollIntoView({ block: 'nearest' }); },
-  dropSkill: d => change(() => { S.chars[d.id].skills.splice(d.i, 1); current().edit = undefined; }),
+  dropSkill: d => change(() => { S.skills.splice(d.i, 1); current().edit = undefined; }),
   gearPick(d) { ui.filter.gear = ''; open('gearPick', { id: d.id, slot: d.slot }); },
   equip(d) {
     const spare = loose().length;
