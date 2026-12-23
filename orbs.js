@@ -92,6 +92,32 @@ function slotButtons(id, slot, tag) {
   return `<div class="slots sockets">${[...x.slots].map(k => k === 'P' ? `<span class="pair">${one()}${one()}</span>` : one()).join('')}</div>`;
 }
 
+/* ---------- The shop ---------- */
+/* The shop sells level 1 orbs. S.orbStock is how many of each it has left, like {Fire: 1}. Changed prices are in S.prices as 'orb:Fire'. */
+const ORB_COST = { Regrow: 45, Resurrect: 60, All: 60, Elemental: 60, [ENEMY]: 50, Ifrit: 80, Shiva: 90, Ramuh: 100, Titan: 110, 'Choco/Mog': 120, Leviathan: 150, Bahamut: 200, Phoenix: 200 };
+const orbPrice = n => S.prices['orb:' + n] ?? ORB_COST[n] ?? 30;
+const orbSell = o => Math.floor(orbPrice(S.orbs[o].n) / 2) * S.orbs[o].lv;
+const orbLeft = n => S.orbStock[n] || 0;
+const firstStock = () => Object.fromEntries(orbKinds().filter(n => !(n in SUMMONS)).map(n => [n, 1]));
+const inShopFilter = n => !ui.filter.shopOrb || orbGroup(n) === ui.filter.shopOrb;
+/** The Mistara part of the shop: [what the keeper says, the list]. */
+function orbShop(mode) {
+  if (mode === 'sell') {
+    const list = loose().filter(orbSell);
+    return [list.length ? "I'll buy that from you!" : 'You have no spare mistara. Any in a slot has to come out first.', `<div class="list win">${list.map(o => orbRow(o, 'sellOrb', gilTag(orbSell(o)))).join('') || '<p class="empty">Nothing to show.</p>'}</div>`];
+  }
+  const room = mode === 'stock', all = orbKinds().filter(n => room || !S.hideOut || orbLeft(n)), names = all.filter(inShopFilter);
+  const chips = `<div class="chips filters">${[['', 'All'], ['magic', 'Magic'], ['link', 'Linked'], ['skill', 'Skills'], ['summon', 'Summons']].map(([v, l]) => `<button type="button" class="chip" aria-pressed="${v === (ui.filter.shopOrb || '')}" data-act="filter" data-key="shopOrb" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const about = n => `<span class="main">${orb(n)}<span class="info"><strong>${n}</strong><span class="desc">${esc(n === ENEMY ? 'Uses moves learned from enemies' : orbText(n, 1))}</span></span></span>`;
+  const rows = names.map(n => {
+    const left = orbLeft(n), cost = orbPrice(n), poor = cost > S.gil;
+    if (room) return `<div class="thing stock-orb">${about(n)}<span class="side">${btn('num', gilTag(cost), { key: 'orbprice|' + n }, 'small')}${stepper('orbStock', left, { n })}</span></div>`;
+    return `<button type="button" class="thing ${!left ? 'out' : poor ? 'poor' : ''}" data-act="buyOrb" data-n="${n}">${about(n)}<span class="side">${left ? gilTag(cost) : '<b class="soldout">Sold out</b>'}<small>${!left ? '' : poor ? `Need ${cost - S.gil} more` : `${left} left`}</small></span></button>`;
+  }).join('');
+  return [room ? 'Pick how many of each I have.' : all.length ? 'Shiny mistara! All level 1.' : 'No mistara today, friend!',
+    `${chips}${room ? `<div class="row">${btn('orbStockAll', 'One of each', { v: 1 })}${btn('orbStockAll', 'None', { v: 0 })}<span class="dim">Tap a price to change it.</span></div>` : ''}<div class="list win">${rows || '<p class="empty">Nothing to show.</p>'}</div>`];
+}
+
 /* ---------- Screens and pop-ups ---------- */
 function orbBag() {
   const inBag = loose(), used = allWorn().map(x => x.o), [chips, keep] = orbFilter([...inBag, ...used]), a = inBag.filter(keep), b = used.filter(keep);
@@ -100,6 +126,16 @@ function orbBag() {
     ${b.length ? `<h3>Being used</h3><div class="list win">${b.map(o => orbRow(o, 'orb', `<small>${esc(S.chars[wearing(o).id].name)}</small>`)).join('')}</div><div class="row">${btn('orbsOff', 'Take everything off', {}, 'wide')}</div>` : ''}`;
 }
 const orbSheets = {
+  buyOrb(s) {
+    const cost = orbPrice(s.n) * s.q, left = S.gil - cost, x = D.spells.find(l => l.line === s.n) || SUPPORT[s.n] || SUMMONS[s.n];
+    return [`Buy ${s.n}?`, `<div class="show">${s.n in SUMMONS ? summonImg(s.n, 'big') : `<i class="orb large" style="--c:${ORB[s.n]}"></i>`}<p>${esc(s.n === ENEMY ? 'Uses the moves your team has learned from enemies.' : x.note)}</p></div>
+      ${s.n === ENEMY ? '' : `<p class="remind">Level 1: ${esc(orbText(s.n, 1))}</p>`}
+      <div class="row spread"><span>How many? <small class="dim">${orbLeft(s.n)} left</small></span>${stepper('count', s.q, {})}</div>
+      <div class="total"><span>Cost ${gilTag(cost)}</span><span class="${left < 0 ? 'bad' : ''}">${left < 0 ? `Need ${-left} more gil` : `Gil left ${gilTag(left)}`}</span></div>
+      <div class="row">${btn('doBuyOrb', 'Buy!', {}, 'gold wide' + (left < 0 ? ' off' : ''))}</div>`];
+  },
+  sellOrb: ({ o }) => [`Sell ${S.orbs[o].n}?`, `<div class="show">${orbBall(o, 'large')}<p>${esc(orbText(S.orbs[o].n, S.orbs[o].lv))}</p></div>
+    <div class="total"><span>You get ${gilTag(orbSell(o))}</span></div><div class="row">${btn('doSellOrb', 'Sell!', {}, 'gold wide')}</div>`],
   orb({ o }) {
     const x = S.orbs[o], at = wearing(o), l = D.spells.find(s => s.line === x.n), sum = SUMMONS[x.n];
     return [x.n, `<div class="show">${sum ? summonImg(x.n, 'big') : orbBall(o, 'large')}<p>${esc(x.n === ENEMY ? 'Uses the moves your team has learned from enemies.' : (l || SUPPORT[x.n] || sum).note)}<br>${at ? `<b>${esc(S.chars[at.id].name)}</b> is using it (${at.slot}).` : 'It is in the bag.'}</p></div>
@@ -138,6 +174,24 @@ function magicTab(id) {
 
 /* ---------- Buttons ---------- */
 const orbActs = {
+  buyOrb(d) {
+    if (!orbLeft(d.n)) { play('no'); return toast('Sold out today!'); }
+    open('buyOrb', { n: d.n, q: 1 });
+  },
+  doBuyOrb() {
+    const { n, q } = current(), cost = orbPrice(n) * q;
+    if (cost > S.gil) { play('no'); return toast('Not enough gil!'); }
+    change(() => { S.gil -= cost; S.orbStock[n] = orbLeft(n) - q; for (let i = 0; i < q; i++) newOrb(S, n, 1); ui.stack = []; });
+    play('buy'); float('gil', `-${cost}`, 'gold'); toast(`${n}${q > 1 ? ` ×${q}` : ''} is in the bag!`);
+  },
+  sellOrb: d => open('sellOrb', { o: +d.o }),
+  doSellOrb() {
+    const { o } = current(), get = orbSell(o);
+    change(() => { S.gil += get; delete S.orbs[o]; ui.stack = []; });
+    play('sell'); float('gil', `+${get}`, 'gold'); toast(`Sold for ${get} gil!`);
+  },
+  orbStock(d) { const v = clamp(orbLeft(d.n) + +d.d, 0, 99); if (v !== orbLeft(d.n)) change(() => { S.orbStock[d.n] = v; }); },
+  orbStockAll: d => change(() => orbKinds().filter(inShopFilter).forEach(n => { S.orbStock[n] = +d.v; })),
   orb: d => open('orb', { o: +d.o }),
   orbLevel(d) {
     const x = S.orbs[d.o], lv = clamp(x.lv + +d.d, 1, orbMax(x.n)), at = wearing(d.o), l = D.spells.find(s => s.line === x.n);

@@ -107,7 +107,8 @@ input[type=checkbox]:checked { background: var(--green); box-shadow: inset 0 0 0
 /* Mistara */
 .orb { display: inline-block; width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid #120c30; box-shadow: 0 0 0 1px var(--edge2); background: radial-gradient(circle at 35% 30%, #fff 12%, var(--c) 38%, color-mix(in srgb, var(--c), #000 45%)); }
 .orb u { display: none; text-decoration: none; font-style: normal; font-size: 18px; color: #fff; text-shadow: 0 2px 0 #120c30, 2px 0 0 #120c30, -2px 0 0 #120c30, 0 -2px 0 #120c30; } .orb.mid u, .orb.large u, .sockets .orb u { display: block; }
-[data-act=bagTab] { font-size: 14px; } .orb.mid, .orb.large, .slots.sockets .orb { display: grid; place-items: center; } .orb.mid { width: 34px; height: 34px; } .orb.large { width: 64px; height: 64px; border-width: 4px; } .orb.large u { font-size: 28px; }
+.stock-orb .side { display: grid; justify-items: end; gap: 6px; } .mods.prize { grid-template-columns: repeat(3, 1fr); }
+[data-act=bagTab], [data-act=shopCat] { font-size: 14px; } .orb.mid, .orb.large, .slots.sockets .orb { display: grid; place-items: center; } .orb.mid { width: 34px; height: 34px; } .orb.large { width: 64px; height: 64px; border-width: 4px; } .orb.large u { font-size: 28px; }
 .orb-name { display: flex; align-items: center; gap: 10px; min-height: 44px; } .orb-name small { display: block; color: var(--soft); } .later { opacity: .5; } #sheet .spell { margin: 12px 0; }
 .orb.hollow { background: #0c082c; }
 .slots { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; vertical-align: middle; }

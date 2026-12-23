@@ -37,7 +37,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function newGame() {
   return {
     version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
-    orbs: {}, nextOrb: 1, skills: [],
+    orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(),
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
@@ -230,6 +230,7 @@ function target(key) {
   if (kind === 'exp') return { title: `${c.name}'s exp`, get: () => c.exp, set: v => gainExp(id, v - c.exp), ops: ['add', 'set'] };
   if (kind === 'bag') return { title: id, get: () => have(id), set: v => addBag(id, v - have(id)), ops: ['remove', 'add', 'set'] };
   if (kind === 'price') return { title: `Price of ${id}`, get: () => price(id) ?? 0, set: v => S.prices[id] = v, ops: ['set'] };
+  if (kind === 'orbprice') return { title: `Price of ${id}`, get: () => orbPrice(id), set: v => S.prices['orb:' + id] = v, ops: ['set'] };
   if (kind === 'foe') { const f = foe(id); return { title: `${f.label}`, get: () => f.hp, set: v => f.hp = v, max: f.max, ops: ['hurt', 'heal', 'set', 'full'] }; }
   if (kind === 'foemax') { const f = foe(id); return { title: `${f.label}'s max HP`, get: () => f.max, set: v => { f.max = Math.max(1, v); f.hp = Math.min(f.hp, f.max); }, ops: ['set'] }; }
 }
@@ -426,16 +427,19 @@ const screens = {
 
   shop() {
     const mode = ui.shop, stockRoom = mode === 'stock';
+    const page = (say, body) => `<div class="keeper"><span class="stage">${img('keeper', '#b0522f', '#ffd23f', 'bob')}</span><p class="bubble">${say}</p></div>
+      ${tabs('shopMode', mode, [['buy', 'Buy'], ['sell', 'Sell'], ['stock', 'Set stock']])}
+      ${tabs('shopCat', ui.cat, [...CATS, ['orb', 'Mistara']])}
+      ${body}
+      ${mode === 'buy' ? `<label class="check"><input type="checkbox" data-change="hideOut" ${S.hideOut ? 'checked' : ''}> Hide things that are sold out</label>` : ''}`;
+    if (ui.cat === 'orb') return page(...orbShop(mode));
     let list = Object.values(byName).filter(x => x.cat === ui.cat);
     if (mode === 'sell') list = list.filter(x => have(x.name) && sellPrice(x.name));
     else if (stockRoom) list = list.filter(x => x.cost !== 0);
     else list = list.filter(x => price(x.name) !== null && x.cost !== 0 && (!S.hideOut || S.stock[x.name]));
     const [chips, names] = filtered(ui.cat, ui.cat, sortThings(list.map(x => x.name))), some = kinds(ui.cat).some(k => k[0] === ui.filter[ui.cat]);
     const say = { buy: names.length ? 'Welcome! Take a look around.' : 'Nothing here today, friend!', sell: names.length ? "I'll buy that from you!" : 'You have nothing I can buy here.', stock: 'Pick what I sell today.' }[mode];
-    return `<div class="keeper"><span class="stage">${img('keeper', '#b0522f', '#ffd23f', 'bob')}</span><p class="bubble">${say}</p></div>
-      ${tabs('shopMode', mode, [['buy', 'Buy'], ['sell', 'Sell'], ['stock', 'Set stock']])}
-      ${tabs('shopCat', ui.cat, CATS)}
-      ${chips}
+    return page(say, `${chips}
       ${stockRoom ? `<div class="row">${btn('stockAll', some ? 'These in' : 'All in', { v: 1 })}${btn('stockAll', some ? 'These out' : 'All out', { v: '' })}<span class="dim">Tap a price to change it.</span></div>` : ''}
       <div class="list win">${names.map(n => {
         if (stockRoom) return `<div class="thing"><label class="main"><input type="checkbox" data-change="stock" data-n="${esc(n)}" ${S.stock[n] ? 'checked' : ''}>${thingImg(n)}<span class="info"><strong>${esc(n)}</strong><span class="desc">${thingText(n)}</span></span></label>
@@ -443,12 +447,12 @@ const screens = {
         if (mode === 'sell') return thingRow(n, 'sell', `<span class="side">${gilTag(sellPrice(n))}<small>Have ${have(n)}</small></span>`);
         const out = !S.stock[n], poor = price(n) > S.gil;
         return thingRow(n, 'buy', `<span class="side">${out ? '<b class="soldout">Sold out</b>' : gilTag(price(n))}<small>${!out && poor ? `Need ${price(n) - S.gil} more` : have(n) ? `Have ${have(n)}` : ''}</small></span>`, out ? 'out' : poor ? 'poor' : '');
-      }).join('') || '<p class="empty">Nothing to show.</p>'}</div>
-      ${mode === 'buy' ? `<label class="check"><input type="checkbox" data-change="hideOut" ${S.hideOut ? 'checked' : ''}> Hide things that are sold out</label>` : ''}`;
+      }).join('') || '<p class="empty">Nothing to show.</p>'}</div>`);
   },
 
   menu() {
     return `<h2 class="title">${img('book', '#8f4fd0', '#ffd23f', 'icon')}Menu</h2>
+      <section class="win pad"><h3>Monster compendium</h3><p class="small-text">Every monster and boss, with its stats, attacks and secrets. For the game master's eyes!</p><div class="row">${btn('book', 'Open the book', {}, 'gold wide')}</div></section>
       <section class="win pad"><h3>Notes</h3><textarea id="notes" data-change="notes" rows="9" aria-label="Notes" placeholder="Quests, secrets, who said what...">${esc(S.notes)}</textarea></section>
       <section class="win pad"><h3>Save slots</h3>${SLOTS.map(slotRow).join('')}</section>
       <section class="win pad"><h3>Magic book</h3>${D.spells.map(l => `<details><summary>${orb(l.line)}<b>${l.line}</b><small>${esc(l.note)}</small></summary>
@@ -500,9 +504,7 @@ const sheets = {
       <div class="row">${btn('sense', e.boss ? `Sense (${Math.min(f.sense, 3)}/3)` : 'Sense', { id: s.id }, 'gold')}${btn('num', 'Max HP', { key: 'foemax|' + s.id })}${btn('removeFoe', 'Remove', { id: s.id }, 'red')}</div>
       ${statusPicker(f.status, 'foeStatus', s.id)}${effects(f, `foe|${s.id}`)}
       <details ${ui.gm ? 'open' : ''}><summary><b>Your secret notes</b></summary>
-        <div class="mods">${e.mods.map((m, i) => `<span><small>${MODS[i]}</small><b>${signed(m)}</b></span>`).join('')}</div>
-        <p>${weakTags(e)}</p>
-        ${e.moves.map(m => `<div class="move"><b>${esc(m[0])}</b><small>${m[1]}${m[2] ? ' - ' + m[2] : ''}</small><span>${esc(m[3])}</span></div>`).join('')}
+        ${foeStats(e)}
         ${e.rage ? `<p><b>Rage</b> (below half HP): 2 moves each turn. ${esc(e.rage)}</p>` : ''}
         ${(e.secrets || []).map((t, i) => `<p><b>Secret ${i + 1}:</b> ${esc(t)}</p>`).join('')}</details>`];
   },
@@ -585,6 +587,7 @@ const sheets = {
   },
 
   ...orbSheets,
+  ...bookSheets,
 
   confirm: s => [s.title, `<p>${esc(s.text)}</p><div class="row">${btn('close', s.no || 'Cancel')}${btn('yes', s.yes, {}, 'red')}</div>`],
 
@@ -631,6 +634,7 @@ function close() {
   const gone = ui.stack.pop();
   if (!gone || ['toHit', 'missed', 'roll', 'math', 'whichStatus'].includes(gone.type)) ui.action = null; // backing out of a move cancels it
   render();
+  if (current()?.y) $('#sheet').scrollTop = current().y; // back to the same spot in a long list
 }
 
 /* ---------- Draw everything ---------- */
@@ -738,6 +742,7 @@ function useItem(n, id) {
 const acts = {
   ...battleActs,
   ...orbActs,
+  ...bookActs,
   tab(d) {
     if (S.foes.length && d.v !== 'battle') { // no wandering off in the middle of a fight
       play('no');
@@ -877,7 +882,7 @@ const acts = {
     open('buy', { n: d.n, q: 1 });
   },
   sell: d => open('sell', { n: d.n, q: 1 }),
-  count(d) { const s = current(); s.q = clamp(s.q + +d.d, 1, s.type === 'sell' ? have(s.n) : 99); render(); },
+  count(d) { const s = current(); s.q = clamp(s.q + +d.d, 1, s.type === 'sell' ? have(s.n) : s.type === 'buyOrb' ? orbLeft(s.n) : 99); render(); },
   doBuy(d) {
     const { n, q } = current(), cost = price(n) * q;
     if (cost > S.gil) { play('no'); return toast('Not enough gil!'); }
