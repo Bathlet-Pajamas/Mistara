@@ -353,7 +353,7 @@ function filmFrame(ctx, W, H, name, t, foePics, still) {
     if (q > 0) { if (q < .22) x = mix(v.x, W + 120, (q / .22) ** 2); else { x = mix(-120, W + 150, (q - .22) / .7); y = v.ground - 68; v.runX = x; } }
   } else if (name === 'Bahamut' || name === 'Phoenix') y -= (1 - come) * (v.y + 130);
   else { y += (1 - come) * 190; clip = come < 1; }
-  const foesNow = () => foePics.forEach((pic, i) => { if (pic.complete) { const jolt = hitting && q > .2 && !still ? Math.sin(t * 60 + i) * 3 : 0; ctx.drawImage(pic, Math.round(v.foes[i] - 20 + jolt), v.ground - 32, 40, 40); } });
+  const foesNow = () => foePics.forEach((pic, i) => { if (pic.complete) { const jolt = hitting && q > .2 && !still ? Math.sin(t * 60 + i) * 3 : 0; ctx.imageSmoothingEnabled = pic.width > 40; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(pic, Math.round(v.foes[i] - 20 + jolt), v.ground - 32, 40, 40); ctx.imageSmoothingEnabled = false; } });
   const hero = () => { ctx.save(); if (clip) { ctx.beginPath(); ctx.rect(-20, -20, W + 40, ringY + 20); ctx.clip(); } drawSummon(ctx, name, x, y, t, still ? 0 : p, .98); ctx.restore(); };
   if (v.runX > -999) { foesNow(); ATTACKS[name](g, q, t, v); hero(); return v; }
   hero();
@@ -374,7 +374,7 @@ function playFilm(name, foeList, done) {
   const canvas = box.firstChild, k = Math.min(innerWidth / 200, innerHeight / 360);
   canvas.width = Math.ceil(innerWidth / k); canvas.height = Math.ceil(innerHeight / k);
   const ctx = canvas.getContext('2d'), label = box.querySelector('strong');
-  const pics = foeList.slice(0, 6).map(f => Object.assign(new Image(), { src: pixels(...foes[f.name].look) }));
+  const pics = foeList.slice(0, 6).map(f => Object.assign(new Image(), { src: pixels(...foeLook(f.name)) }));
   $('#fx').append(box);
   play('summon');
   const start = performance.now();

@@ -303,7 +303,7 @@ function battleScreen() {
   const point = k => (aiming ? a.options.includes(k) : k === now) ? '<span class="pointer">▼</span>' : '';
   const extras = r => statusTags(r.status) + (r.regrow ? '<span class="tag" style="--c:#b6e05c">Regrow</span>' : '') + (r.boosts || []).map(b => `<span class="tag" style="--c:#fff">${esc(b.name)}</span>`).join('');
   return `${turnBar(now, aiming && a)}
-    <section class="scene win" style="background-image:url(${scene(S.scene)})">
+    <section class="scene win" style="background-image:url(${scene(S.scene, true)})">
       ${S.foes.length ? `<div class="foes n${Math.min(S.foes.length, 4)}">${S.foes.map(f => {
         const e = foes[f.name], k = `foe|${f.uid}`, rage = raging(who(k)), known = f.sense > 0 || ui.gm;
         return `<button type="button" class="foe${e.boss ? ' boss' : ''}${f.hp <= 0 ? ' down' : ''}${rage ? ' rage' : ''}${cls(k)}" ${tap(k)}>
@@ -353,7 +353,7 @@ const battleSheets = {
     const count = kind => moves.filter(([m]) => m[1] === kind).length;
     return [w.name, `<div class="hero-head" style="--c:${w.color}"><span class="stage">${w.pic('bob')}</span>${statusTags(w.ref.status)}</div>
       <div class="tiles">${w.hero
-        ? tile('attack', `Attack ${elementsIn(w.id, 'weapon').map(orb).join('')}`, img(GEAR_ICON[w.id], HERO[w.id], '#fff'), { key }) + tile('list', 'Magic', img('star', '#b06bff'), { key, t: 'magic' }) + tile('list', 'Item', img('potion', '#4be38a'), { key, t: 'items' }) + tile('senseGo', 'Sense', img('gem', '#57c7ff'), { key }) + (summonsOf(w.id).length ? tile('list', 'Summon', summonImg(summonsOf(w.id).at(-1)), { key, t: 'summons' }) : '')
+        ? tile('attack', `Attack ${elementsIn(w.id, 'weapon').map(orb).join('')}`, byName[w.ref.weapon] ? thingImg(w.ref.weapon) : img(GEAR_ICON[w.id], HERO[w.id], '#fff'), { key }) + tile('list', 'Magic', img('star', '#b06bff'), { key, t: 'magic' }) + tile('list', 'Item', thingImg('Potion'), { key, t: 'items' }) + tile('senseGo', 'Sense', img('gem', '#57c7ff'), { key }) + (summonsOf(w.id).length ? tile('list', 'Summon', summonImg(summonsOf(w.id).at(-1)), { key, t: 'summons' }) : '')
         : tile('list', 'Attack', img('sword', '#fff'), { key, t: 'moves', k: 'PHY' }) + tile('list', 'Magic', img('star', '#b06bff'), { key, t: 'moves', k: 'MAG' }) + (count('') ? tile('list', 'Special', img('gem', '#ff7ab8'), { key, t: 'moves', k: '' }) : '')}</div>${edit}`];
   },
   magic(s) {

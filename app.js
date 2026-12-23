@@ -28,7 +28,7 @@ const ui = { tab: 'party', stack: [], shop: 'buy', cat: 'item', bag: 'item', fil
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
-const img = (name, a, c, cls = '') => `<img class="px ${cls}" src="${pixels(name, a, c)}" alt="">`;
+const img = (name, a, c, cls = '') => `<img class="px ${name in PICS ? 'art ' : ''}${cls}" src="${pixels(name, a, c)}" alt="">`;
 const btn = (act, label, args = {}, cls = '') =>
   `<button type="button" class="btn ${cls}" data-act="${act}"${Object.entries(args).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${label}</button>`;
 
@@ -338,7 +338,9 @@ function bar(key, kind, now, max, label) {
 }
 const expBar = id => { const c = S.chars[id]; return c.level < MAX_LEVEL ? bar('exp' + id, 'exp', c.exp, EXP.need(c.level), 1) : bar('exp' + id, 'exp', 1, 1).replace(/<\/span>$/, '<b>MAX</b></span>'); };
 const heroImg = (id, cls = '') => img(id, ...HERO_ART[id], `${cls}${S.chars[id].hp <= 0 ? ' ko' : ''}`);
-const foeImg = (f, cls = '') => img(foes[f.name].look[0], foes[f.name].look[1], foes[f.name].look[2], cls);
+/** A monster's own picture, or the simple one from its "look" for a monster that has none yet. */
+const foeLook = n => n in PICS ? [n, '', ''] : foes[n].look;
+const foeImg = (f, cls = '') => img(...foeLook(f.name), cls);
 const statusTags = list => list.map(s => `<span class="tag" style="--c:${STATUS[s][0]}">${s}</span>`).join('');
 const orb = line => `<i class="orb${line ? '' : ' hollow'}" style="--c:${ORB[line] || '#fff'}"></i>`;
 /** Slots as sockets; a bar joins linked pairs. Filled from the character's socket list of orb numbers. */
@@ -351,6 +353,7 @@ function slots(code, filled = []) {
 const slotCount = code => [...(code || '')].reduce((n, s) => n + (s === 'P' ? 2 : 1), 0);
 function thingImg(n) {
   const x = byName[n];
+  if (n in THINGS) return `<img class="px icon item" src="${THINGS[n]}" alt="">`;
   if (x.cat === 'weapon') return img(GEAR_ICON[x.who], HERO[x.who], '#fff', 'icon');
   if (x.cat === 'armor') return img('shield', '#5b8cff', '#ffd23f', 'icon');
   const el = Object.keys(ELEMENT).find(e => x.text.includes(e.toUpperCase()));
@@ -401,8 +404,8 @@ const screens = {
         <button type="button" class="barbtn" data-act="hero" data-id="${id}" data-t="exp">${expBar(id)}</button>
         <div class="mods">${mods(id).map((m, i) => `<span><small>${MODS[i]}</small><b>${signed(m)}</b></span>`).join('')}</div>
         <button type="button" class="gear" data-act="hero" data-id="${id}" data-t="gear">
-          <span>${img(GEAR_ICON[id], HERO[id], '#fff', 'icon')}<b>${esc(c.weapon || 'No weapon')}</b>${w ? slots(w.slots, c.sockets.weapon) : ''}</span>
-          <span>${img('shield', '#5b8cff', '#ffd23f', 'icon')}<b>${esc(c.armor || 'No armor')}</b>${a ? slots(a.slots, c.sockets.armor) : ''}</span></button>
+          <span>${w ? thingImg(c.weapon) : img(GEAR_ICON[id], HERO[id], '#fff', 'icon')}<b>${esc(c.weapon || 'No weapon')}</b>${w ? slots(w.slots, c.sockets.weapon) : ''}</span>
+          <span>${a ? thingImg(c.armor) : img('shield', '#5b8cff', '#ffd23f', 'icon')}<b>${esc(c.armor || 'No armor')}</b>${a ? slots(a.slots, c.sockets.armor) : ''}</span></button>
       </article>`;
     }).join('')}</div>
     ${on.length ? `<div class="row">${btn('levelAll', 'Whole team levels up!', {}, 'gold wide')}</div>` : '<p class="empty">Nobody is in the party. Tap someone below.</p>'}
@@ -533,7 +536,7 @@ const sheets = {
       <p class="small-text">My file swaps a song for one of your own, like an MP3 or MIDI. It stays on this phone and never goes online.</p>`];
   },
 
-  places: () => ['Pick a background', `<div class="places">${Object.keys(SCENES).map(n => `<button type="button" data-act="setScene" data-n="${n}" aria-pressed="${n === S.scene}"><img src="${scene(n)}" alt=""><span>${n}</span></button>`).join('')}</div>`],
+  places: () => ['Pick a background', `<div class="places">${SCENES.map(n => `<button type="button" data-act="setScene" data-n="${n}" aria-pressed="${n === S.scene}"><img src="${scene(n)}" alt=""><span>${n}</span></button>`).join('')}</div>`],
 
   thing(s) {
     const x = byName[s.n], n = s.n;

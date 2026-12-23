@@ -19,7 +19,7 @@ h1, h2, h3, strong, b { font-weight: normal; }
 h2 { font-size: 24px; line-height: 1.15; }
 h3 { font-size: 16px; color: var(--gold); margin: 16px 0 8px; }
 small { font-size: 14px; }
-.px { image-rendering: pixelated; display: block; }
+.px { image-rendering: pixelated; display: block; } .queue .art, .slot-team .art, .mini .art, .tile .art { image-rendering: auto; }
 .dim, .small-text { color: var(--soft); font-size: 14px; }
 .small-text { font-family: var(--plain); font-size: 15px; }
 .good { color: var(--green); } .bad { color: #ff97a2; }
@@ -37,7 +37,7 @@ header { display: flex; align-items: center; gap: 10px; padding: calc(8px + env(
 h1 { flex: 1; font-size: 20px; color: var(--gold); text-shadow: 0 2px 0 #8f3a12, 0 4px 0 rgb(0 0 0 / .5); }
 .gilbox { min-height: 44px; padding: 0 12px; border-radius: 6px; background: #1c1650; border: 2px solid var(--gold); font-size: 20px; }
 .gil { display: inline-flex; align-items: center; gap: 6px; color: var(--gold); white-space: nowrap; }
-.coin { width: 16px; height: 16px; } .icon { width: 24px; height: 24px; flex: none; }
+.coin { width: 16px; height: 16px; } .icon { width: 24px; height: 24px; flex: none; } .icon.item { width: 32px; height: 32px; }
 
 main { flex: 1; overflow-y: auto; padding: 6px 12px 22px; width: 100%; max-width: 980px; margin: 0 auto; }
 nav { display: flex; background: #17113f; border-top: 3px solid var(--edge2); padding-bottom: env(safe-area-inset-bottom); }
@@ -156,7 +156,7 @@ input[type=checkbox]:checked { background: var(--green); box-shadow: inset 0 0 0
 .fighter.turn { box-shadow: 0 0 0 3px var(--gold), 0 0 16px var(--gold); }
 .faded { opacity: .35; } .can .px { filter: drop-shadow(0 0 7px #fff); } .picked { outline: 4px solid var(--green); border-radius: 8px; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-.tile { min-height: 84px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 20px; } .tile .px { width: 40px; height: 40px; }
+.tile { min-height: 84px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 20px; } .tile .px { width: 40px; height: 40px; } .tile .icon.item { width: 48px; height: 48px; }
 .stick { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); z-index: 2; padding: 10px 0 14px; background: var(--blue3); box-shadow: 0 0 0 4px var(--blue3); }
 #nav .locked { opacity: .35; }
 .places { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0; } .places button { border: 3px solid var(--edge2); border-radius: 8px; overflow: hidden; background: #17113f; text-align: center; }
@@ -240,7 +240,7 @@ textarea { font: 17px/1.5 var(--plain); resize: vertical; } ::placeholder { colo
 .skill-add { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 10px 8px; margin-top: 12px; } .skill-add .wide, .skill-add .btn { grid-column: 1 / -1; } .skill-add label { font-size: 14px; color: var(--soft); min-width: 0; }
 select { width: 100%; min-height: 44px; padding: 8px; color: var(--ink); font: inherit; font-size: 16px; background: #0c082c; border: 2px solid var(--edge2); border-radius: 6px; }
 .need { justify-content: center; margin: 0 0 12px; } .center { text-align: center; }
-.show { display: flex; align-items: center; gap: 16px; margin: 12px 0; font: 17px/1.45 var(--plain); } .show .icon { width: 64px; height: 64px; } .show p { flex: 1; }
+.show { display: flex; align-items: center; gap: 16px; margin: 12px 0; font: 17px/1.45 var(--plain); } .show .icon { width: 64px; height: 64px; } .show .icon.item { width: 96px; height: 96px; } .show p { flex: 1; }
 .total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; padding: 12px; background: rgb(10 8 50 / .5); border-radius: 6px; }
 .compare { padding: 6px 10px; border-radius: 5px; border: 2px solid var(--c); background: rgb(10 8 50 / .5); }
 .btn .good, .btn .bad, .btn .dim { color: inherit; }

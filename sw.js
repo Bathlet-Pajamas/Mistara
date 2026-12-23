@@ -1,8 +1,9 @@
 /* Uses the newest files when there is internet, and the last saved copy when there isn't. */
 const CACHE = 'mistara-files';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'battle.js', 'summons.js', 'music.js', 'map.js', 'orbs.js', 'book.js', 'sprites.js', 'font.woff', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'battle.js', 'summons.js', 'music.js', 'map.js', 'orbs.js', 'book.js', 'pics.js', 'things.js', 'sprites.js', 'font.woff', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png',
-  ...['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'].map(n => `data/${n}.json`)];
+  ...['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'].map(n => `data/${n}.json`),
+  ...['meadow', 'forest', 'waterfall', 'snowy-forest', 'rocky-mountain', 'cave', 'city', 'reactor', 'train-station', 'slums', 'flower-church', 'dorfer-lab', 'bird-farm', 'swamp', 'beach', 'desert', 'gold-saucer', 'red-canyon', 'spooky-mansion', 'jungle-temple', 'crystal-forest', 'harbor', 'airship', 'underwater', 'snow', 'volcano', 'lifestream'].map(n => `scenes/${n}.png`)];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
