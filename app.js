@@ -37,8 +37,8 @@ const btn = (act, label, args = {}, cls = '') =>
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function newGame() {
   return {
-    version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 20, count: 1 } }, d20: true, nextId: 1, turn: { key: null, round: 1, acts: 0 },
-    orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(),
+    version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 20, count: 1 }, gil: { sides: 20, count: 1 }, surprises: { sides: 6, count: 1 }, any: { sides: 20, count: 1 } }, d20: true, nextId: 1, turn: { key: null, round: 1, acts: 0 },
+    chest: { on: ['heal'], who: [], armor: false, qty: 2, money: false, gil: 0 }, orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(),
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
@@ -56,6 +56,8 @@ function fixSave(old) {
   const out = { ...base, ...old, chars: {} };
   for (const id in base.chars) out.chars[id] = { ...base.chars[id], ...old.chars[id] };
   out.foes = (old.foes || []).filter(f => foes[f.name]).map(f => ({ boosts: [], ...f }));
+  out.dice = { ...base.dice, ...old.dice };
+  out.chest = { ...base.chest, ...old.chest };
   if (!old.d20) out.dice = { ...out.dice, damage: { sides: 20, count: 1 } }; // damage is a D20 now; it can still be changed
   out.before = old.before ? fixSave(old.before) : null;
   out.drops = old.drops ? old.drops.filter(n => byName[n]) : null;
@@ -131,7 +133,8 @@ const loot = () => S.loot ?? S.foes.reduce((n, f) => n + foes[f.name].gil, 0);
    Tune the whole game's speed here. c.exp counts from the hero's last level up. */
 const EXP = {
   need: lv => 5 * lv * (lv + 8),                               // from this level to the next one
-  foe: e => e.exp ?? 10 * e.level * (e.boss ? 5 : 1),          // give an enemy its own "exp" in the data files to change it
+  pace: 2 / 3,                                                 // share of the full exp that battles give; lower is slower leveling
+  foe: e => e.exp ?? Math.round(10 * EXP.pace * e.level * (e.boss ? 5 : 1)), // give an enemy its own "exp" in the data files to change it
 };
 const expWin = () => S.expWin ?? S.foes.reduce((n, f) => n + EXP.foe(foes[f.name]), 0);
 const expFor = id => S.chars[id].active && S.chars[id].hp > 0 ? expWin() : Math.floor(expWin() / 2);
@@ -227,6 +230,7 @@ function target(key) {
   if (kind === 'maxhp') return { title: `${c.name}'s max HP`, get: () => maxHp(id), set: v => c.addHp = v - base(id).hp, ops: ['set'] };
   if (kind === 'maxmp') return { title: `${c.name}'s max MP`, get: () => maxMp(id), set: v => c.addMp = v - base(id).mp, ops: ['set'] };
   if (kind === 'gil') return { title: 'Gil', get: () => S.gil, set: v => S.gil = v, ops: ['spend', 'add', 'set'] };
+  if (kind === 'chestgil') return { title: 'Gil in the box', get: () => S.chest.gil, set: v => { S.chest.gil = v; S.chest.money = v > 0; }, ops: ['set'] };
   if (kind === 'loot') return { title: 'Gil from this battle', get: loot, set: v => S.loot = v, ops: ['set'] };
   if (kind === 'winexp') return { title: 'Exp from this battle', get: expWin, set: v => S.expWin = v, ops: ['set'] };
   if (kind === 'exp') return { title: `${c.name}'s exp`, get: () => c.exp, set: v => gainExp(id, v - c.exp), ops: ['add', 'set'] };
@@ -427,7 +431,7 @@ const screens = {
   map: () => mapScreen(),
 
   bag() {
-    const top = `<h2 class="title">${img('bag', '#d99a55', '#ffd23f', 'icon')}Bag</h2>${tabs('bagTab', ui.bag, [...CATS, ['orb', 'Mistara']])}`;
+    const top = `<h2 class="title">${img('bag', '#d99a55', '#ffd23f', 'icon')}Bag</h2>${btn('chest', `<img class="px" src="${chestPicture()}" alt="">Treasure box`, {}, 'gold chest-btn')}${tabs('bagTab', ui.bag, [...CATS, ['orb', 'Mistara']])}`;
     if (ui.bag === 'orb') return top + orbBag();
     const list = Object.keys(S.bag).filter(n => byName[n]?.cat === ui.bag);
     const [chips, names] = filtered(ui.bag, ui.bag, sortThings([...list]));
@@ -601,6 +605,7 @@ const sheets = {
 
   ...orbSheets,
   ...bookSheets,
+  ...chestSheets,
 
   confirm: s => [s.title, `<p>${esc(s.text)}</p><div class="row">${btn('close', s.no || 'Cancel')}${btn('yes', s.yes, {}, 'red')}</div>`],
 
@@ -756,6 +761,7 @@ const acts = {
   ...battleActs,
   ...orbActs,
   ...bookActs,
+  ...chestActs,
   tab(d) {
     if (S.foes.length && d.v !== 'battle') { // no wandering off in the middle of a fight
       play('no');
@@ -941,6 +947,7 @@ const changes = {
     store(); play('tap'); render();
     $(`#sheet input[name=${el.name}]:checked`).focus({ preventScroll: true });
   },
+  chest: el => chestTick(el),
   gm(el) { ui.gm = el.checked; render(); },
   hideOut: el => change(() => { S.hideOut = el.checked; }),
   music(el) { S.music = el.checked; setVolume(S.volume || 50); store(); render(); },
@@ -965,7 +972,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'find') { current().find = e.target.value; render(); const f = $('#find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
 });
 document.addEventListener('keydown', e => {
-  if (film) { if (e.key === 'Escape') film.skip(); return e.preventDefault(); }
+  if (film) { if (e.key === 'Escape') film.skip(); else if (film.tap && !e.repeat && /^(Enter| )$/.test(e.key)) film.tap(); return e.preventDefault(); }
   if (e.key === 'Escape' && ui.stack.length) close();
   const s = current();
   if (s && 'digits' in s && !e.target.matches('input,textarea') && (/^\d$/.test(e.key) || e.key === 'Backspace')) return acts.key({ k: e.key === 'Backspace' ? '←' : e.key });

@@ -236,7 +236,7 @@ function startTune(key) {
 }
 /** Called after every redraw: makes sure the right song is on, or none. */
 function syncMusic() {
-  const key = awake && S.music && S.volume && !document.hidden ? songNow() : null;
+  const key = awake && !film?.quiet && S.music && S.volume && !document.hidden ? songNow() : null;
   if (tune?.key === key || (!tune && !key)) return;
   try { tune?.stop(); tune = key ? startTune(key) : null; } catch { tune = null; } // no sound on this device
 }

@@ -337,7 +337,7 @@ function battleScreen() {
         return `<button type="button" class="foe${e.boss ? ' boss' : ''}${f.hp <= 0 ? ' down' : ''}${rage ? ' rage' : ''}${cls(k)}" ${tap(k)}>
           ${point(k)}${rage ? '<span class="tag" style="--c:#ff4f5e">Rage!</span>' : ''}${foeImg(f)}<strong>${esc(f.label)}</strong>
           ${bar('foe' + f.uid, 'hp', f.hp, f.max, known)}${known ? `<span class="weak">${weakTags(e)}</span>` : ''}${extras(f)}</button>`;
-      }).join('')}</div>` : `<div class="calm"><p>All is quiet...</p>${btn('pickFoes', 'Start a battle', {}, 'gold')}${btn('places', 'Pick a background')}</div>`}
+      }).join('')}</div>` : `<div class="calm"><p>All is quiet...</p>${btn('pickFoes', 'Start a battle', {}, 'gold')}${btn('chestRoll', 'Roll the dice', { why: 'any' })}${btn('places', 'Pick a background')}</div>`}
       ${allDown() ? `<div class="won win"><h2>You win!</h2><div class="prizes"><button type="button" class="btn" data-act="num" data-key="loot">${gilTag('+' + loot())}</button><button type="button" class="btn" data-act="num" data-key="winexp">+${expWin()} exp</button></div>
         <div class="found">${dropList().map(([n, q]) => `<span${/lixir|Source/.test(n) ? ' class="rare"' : ''}>${thingImg(n)}${esc(n)}${q > 1 ? ` ×${q}` : ''}</span>`).join('') || '<p>No treasure this time.</p>'}</div>
         ${btn('collect', 'Take it all!', {}, 'gold')}${btn('rollAgain', 'Different treasure', {}, 'small')}</div>` : ''}
@@ -433,12 +433,12 @@ const battleSheets = {
   dice(s) {
     const { sides, count } = diceSetup(), total = s.rolls && s.rolls.reduce((n, x) => n + x, 0);
     const radio = (name, v, now, label) => `<label class="radio"><input type="radio" name="${name}" value="${v}" data-change="dice" ${v === now ? 'checked' : ''} ${s.rolling ? 'disabled' : ''}>${label}</label>`;
-    return [diceFor() === 'hit' ? 'Roll to hit!' : ui.action.kind === 'cure' ? 'Roll for healing!' : ui.action.kind === 'trick' ? 'Roll the dice!' : 'Roll for damage!', `
+    return [s.why ? CHEST_ROLLS[s.why].title : diceFor() === 'hit' ? 'Roll to hit!' : ui.action.kind === 'cure' ? 'Roll for healing!' : ui.action.kind === 'trick' ? 'Roll the dice!' : 'Roll for damage!', `
       <fieldset class="radios"><legend>Dice</legend>${radio('sides', 6, sides, 'D6')}${radio('sides', 20, sides, 'D20')}</fieldset>
       <fieldset class="radios"><legend>How many?</legend>${[1, 2, 3, 4].map(n => radio('count', n, count, n)).join('')}</fieldset>
       <div class="table n${count}">${[...Array(count)].map((_, i) => `<span class="die${total && !s.rolling && s.rolls[i] === sides ? ' best' : ''}">${dieFace(sides, total && !s.rolling ? s.rolls[i] : sides)}</span>`).join('')}</div>
-      <p class="dice-total" aria-live="polite">${total && !s.rolling ? `${count > 1 ? `${s.rolls.join(' + ')} = ` : 'You rolled '}<b>${total}</b>` : s.rolling ? 'Rolling...' : 'Ready?'}</p>
-      <div class="row">${total && !s.rolling ? btn('throwDice', 'Roll again') + btn('useDice', `Use ${total}`, {}, 'gold wide') : btn('throwDice', 'Roll!', {}, `gold wide${s.rolling ? ' off' : ''}`)}</div>`];
+      <p class="dice-total" aria-live="polite">${total && !s.rolling ? `${count > 1 ? `${s.rolls.join(' + ')} = ` : 'You rolled '}<b>${total}</b>${s.why ? CHEST_ROLLS[s.why].after(total) : ''}` : s.rolling ? 'Rolling...' : 'Ready?'}</p>
+      <div class="row">${total && !s.rolling ? btn('throwDice', 'Roll again') + btn('useDice', s.why ? CHEST_ROLLS[s.why].use(total) : `Use ${total}`, {}, 'gold wide') : btn('throwDice', 'Roll!', {}, `gold wide${s.rolling ? ' off' : ''}`)}</div>`];
   },
   math() {
     const a = ui.action, m = work(a), one = m.targets.length === 1 && m.targets[0], fresh = a.fresh ? ' fresh' : '';
@@ -462,8 +462,8 @@ const battleSheets = {
 };
 
 /* ---------- Pretend dice, for when the real ones are at home ---------- */
-/** Hit rolls and damage rolls each remember their own dice. */
-const diceFor = () => ui.stack.some(s => s.type === 'toHit') ? 'hit' : 'damage';
+/** Every kind of roll remembers its own dice. A treasure box says what its roll is for in "why". */
+const diceFor = () => current()?.why || (ui.stack.some(s => s.type === 'toHit') ? 'hit' : 'damage');
 const diceSetup = () => S.dice[diceFor()];
 const PIPS = { 1: [4], 2: [2, 6], 3: [2, 4, 6], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const dieFace = (sides, n) => sides === 6
@@ -586,8 +586,9 @@ const battleActs = {
   },
   /** Types the total in for you, just as if real dice had been rolled. */
   useDice() {
-    const total = current().rolls.reduce((n, x) => n + x, 0);
+    const { rolls, why } = current(), total = rolls.reduce((n, x) => n + x, 0);
     ui.stack.pop();
+    if (why) return useChestRoll(why, total);
     current().digits = String(total);
     battleActs[current().type === 'toHit' ? 'hitRolled' : 'rolled']();
   },

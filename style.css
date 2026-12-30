@@ -289,3 +289,20 @@ details p { margin: 8px 0; font: 15px/1.45 var(--plain); } details p b { font-fa
 .ups { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; } .ups > div { display: grid; justify-items: center; align-content: start; gap: 4px; min-width: 104px; } .ups .px { width: 80px; height: 80px; } .ups strong, .biglv { color: var(--c); } .biglv { font-size: 20px; }
 .ups ul { list-style: none; padding: 0; font-size: 14px; } .tapme { color: var(--soft); }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation-duration: .01s !important; animation-iteration-count: 1 !important; } .float { animation-duration: 1.2s !important; } }
+
+/* Treasure boxes */
+.chest-btn { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; margin: 10px 0 12px; font-size: 20px; } .chest-btn .px { width: 56px; height: 41px; }
+.chest-pic { width: 112px; height: 82px; flex: none; }
+.tick { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 6px 4px; border-bottom: 2px solid rgb(255 255 255 / .16); } .tick .info { flex: 1; min-width: 0; } .tick.off, .row.off { opacity: .5; } .tick > small { color: var(--gold); } .tick .info small { color: var(--soft); }
+.btn.full { width: 100%; text-align: center; }
+.odds p { display: flex; justify-content: space-between; gap: 12px; padding: 4px; border-bottom: 1px solid rgb(255 255 255 / .12); } .odds b { color: var(--gold); }
+.film.chest { cursor: pointer; } .film.chest .film-name { inset: 10px 0 auto; padding: 6px 12px; } .film.chest .film-name strong { font-size: 32px; }
+.finds { position: absolute; inset: 66px 8px auto; margin: auto; max-width: 520px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; overflow-y: auto; }
+.film.chest .finds small { position: static; }
+.find { width: 118px; padding: 8px 4px; display: grid; justify-items: center; align-content: start; gap: 2px; text-align: center; border: 2px solid var(--c); border-radius: 8px; background: rgb(14 10 42 / .88); } .find.big { box-shadow: 0 0 14px var(--c); }
+.find-pic { position: relative; display: grid; place-items: center; width: 60px; height: 52px; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 60%, transparent), transparent); } .find-pic .px { width: 48px; height: 48px; } .find-pic b { position: absolute; right: -12px; bottom: 0; color: var(--gold); font-size: 18px; text-shadow: 0 2px 0 #000; }
+.orb.find-orb { width: 40px; height: 40px; } .many .find { width: 90px; padding: 6px 2px; } .many .find-pic { height: 44px; } .many .find-pic .px { width: 40px; height: 40px; } .finds.many .find strong, .film.chest .many small { font-size: 13px; }
+.find strong { font-size: 15px; line-height: 1.1; } .film.chest .find small { color: var(--c); }
+.chest-tap, .chest-take { position: absolute; inset: auto 16px calc(26px + env(safe-area-inset-bottom)); text-align: center; font-size: 26px; color: var(--gold); text-shadow: 0 3px 0 #000; } .chest-tap { animation: bob .8s steps(2) infinite; pointer-events: none; }
+.chest-take .btn { min-width: 220px; min-height: 56px; font-size: 22px; text-align: center; text-shadow: none; }
+.tick .gold-text { color: var(--gold); }
