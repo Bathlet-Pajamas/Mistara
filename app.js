@@ -2,8 +2,9 @@
 const SAVE_KEY = 'mistara-save';
 const FILES = ['characters', 'items', 'weapons', 'armor', 'spells', 'enemies', 'bosses'];
 const STATUS = {
-  Poison: ['#b06bff', 'Loses HP every turn'], Stun: ['#ffd23f', 'Skips a turn'], Sleep: ['#7fa4ff', 'Zzz... until hit'],
-  Blind: ['#8d93b5', 'PHY attacks do half'], Silence: ['#ff9ad5', "Can't cast spells"], Frog: ['#52c94f', 'Ribbit!'],
+  // color, what it does, how many turns it lasts
+  Poison: ['#b06bff', 'Loses HP every turn', 3], Stun: ['#ffd23f', 'Skips a turn', 1], Sleep: ['#7fa4ff', 'Zzz... until hit', 2],
+  Blind: ['#8d93b5', 'PHY attacks do half', 2], Silence: ['#ff9ad5', "Can't cast spells", 2], Frog: ['#52c94f', "Ribbit! Can't cast, PHY attacks do half", 2],
 };
 const ELEMENT = { Lightning: '#ffd23f', Fire: '#ff6a2b', Ice: '#7fdcff', Wind: '#7dffb0', Earth: '#d99a55' };
 const ORB = { ...ELEMENT, Cure: '#4be38a', Heal: '#ff9ad5', Regrow: '#b6e05c', Resurrect: '#ffffff', All: '#3f6bff', Elemental: '#c86bff', [ENEMY]: '#1fd6c1', ...Object.fromEntries(Object.keys(SUMMONS).map(n => [n, '#ff3b4d'])) };
@@ -36,7 +37,7 @@ const btn = (act, label, args = {}, cls = '') =>
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function newGame() {
   return {
-    version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 6, count: 1 } }, nextId: 1, turn: { key: null, round: 1, acts: 0 },
+    version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 20, count: 1 } }, d20: true, nextId: 1, turn: { key: null, round: 1, acts: 0 },
     orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(),
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
@@ -55,6 +56,7 @@ function fixSave(old) {
   const out = { ...base, ...old, chars: {} };
   for (const id in base.chars) out.chars[id] = { ...base.chars[id], ...old.chars[id] };
   out.foes = (old.foes || []).filter(f => foes[f.name]).map(f => ({ boosts: [], ...f }));
+  if (!old.d20) out.dice = { ...out.dice, damage: { sides: 20, count: 1 } }; // damage is a D20 now; it can still be changed
   out.before = old.before ? fixSave(old.before) : null;
   out.drops = old.drops ? old.drops.filter(n => byName[n]) : null;
   for (const c of Object.values(out.chars)) {
@@ -341,7 +343,15 @@ const heroImg = (id, cls = '') => img(id, ...HERO_ART[id], `${cls}${S.chars[id].
 /** A monster's own picture, or the simple one from its "look" for a monster that has none yet. */
 const foeLook = n => n in PICS ? [n, '', ''] : foes[n].look;
 const foeImg = (f, cls = '') => img(...foeLook(f.name), cls);
-const statusTags = list => list.map(s => `<span class="tag" style="--c:${STATUS[s][0]}">${s}</span>`).join('');
+const statusTags = r => r.status.map(s => `<span class="tag" style="--c:${STATUS[s][0]}">${s} ${turnsLeft(r, s)}</span>`).join('');
+/** How many turns a status has left. r is a hero or an enemy; r.turns holds the counts. */
+const turnsLeft = (r, s) => r.turns?.[s] ?? STATUS[s][2];
+/** Gives a status, or starts its count again. */
+function giveStatus(r, s) {
+  if (!r.status.includes(s)) r.status.push(s);
+  r.turns = { ...r.turns, [s]: STATUS[s][2] };
+}
+const endStatus = (r, s) => { r.status = r.status.filter(x => x !== s); };
 const orb = line => `<i class="orb${line ? '' : ' hollow'}" style="--c:${ORB[line] || '#fff'}"></i>`;
 /** Slots as sockets; a bar joins linked pairs. Filled from the character's socket list of orb numbers. */
 function slots(code, filled = []) {
@@ -371,7 +381,7 @@ const tabs = (act, now, list) => `<div class="tabs" role="tablist">${list.map(([
 const CATS = [['item', 'Items'], ['weapon', 'Weapons'], ['armor', 'Armor']];
 /** Filter buttons for each kind of list: [value, label, which things it keeps]. */
 const GEAR_KINDS = [['linked', 'Linked slots', x => (x.slots || '').includes('P')], ['guard', 'Energy guard', x => x.cat === 'armor' && Object.keys(ELEMENT).concat('element').some(e => (x.text || '').includes(e))],
-  ['phy', 'Best PHY', () => true], ['mag', 'Best MAG', () => true]];
+  ['best', 'Best first', () => true]];
 const inGroup = (...groups) => x => groups.includes(x.group);
 const kinds = cat => cat === 'item' ? [['heal', 'Healing', inGroup('HEALING')], ['cure', 'Cures', inGroup('CURES')], ['attack', 'Attack', inGroup('THROW IT!', 'ELEMENT ITEMS')],
   ['trick', 'Tricks', inGroup('TRICK ITEMS')], ['help', 'Helpers', inGroup('HELPERS')], ['gem', 'Treasure', inGroup('TREASURE ONLY')]]
@@ -383,7 +393,7 @@ function filtered(key, cat, names, all = false) {
   if (names.length < 6 || list.length < 2) return ['', names];
   const now = !all && list.find(k => k[0] === ui.filter[key]);
   const kept = now ? names.filter(n => now[2](byName[n])) : names;
-  if (now && (now[0] === 'phy' || now[0] === 'mag')) kept.sort((a, b) => byName[b][now[0]] - byName[a][now[0]]);
+  if (now?.[0] === 'best') kept.reverse(); // the lists go from worst to best
   return [`<div class="chips filters">${[['', 'All'], ...list].map(([v, l]) => `<button type="button" class="chip" aria-pressed="${v === (now ? now[0] : '')}" data-act="filter" data-key="${key}" data-v="${v}">${l}</button>`).join('')}</div>`, kept];
 }
 const gilTag = n => `<span class="gil">${img('coin', '#ffd23f', '#ffd23f', 'coin')}${n}</span>`;
@@ -398,7 +408,7 @@ const screens = {
       return `<article class="win hero" style="--c:${HERO[id]}" data-fx="hero|${id}">
         <button type="button" class="hero-top" data-act="hero" data-id="${id}">
           <span class="stage">${heroImg(id, 'bob')}</span>
-          <span class="who"><strong>${esc(c.name)}</strong><span class="lv">Level ${c.level}</span>${c.hp <= 0 ? '<span class="tag" style="--c:#ff4f5e">Knocked out</span>' : ''}${statusTags(c.status)}</span></button>
+          <span class="who"><strong>${esc(c.name)}</strong><span class="lv">Level ${c.level}</span>${c.hp <= 0 ? '<span class="tag" style="--c:#ff4f5e">Knocked out</span>' : ''}${statusTags(c)}</span></button>
         <button type="button" class="barbtn" data-act="num" data-key="hp|${id}" data-fx="hp|${id}">${bar('hp' + id, 'hp', c.hp, maxHp(id), 1)}</button>
         <button type="button" class="barbtn" data-act="num" data-key="mp|${id}" data-fx="mp|${id}">${bar('mp' + id, 'mp', c.mp, maxMp(id), 1)}</button>
         <button type="button" class="barbtn" data-act="hero" data-id="${id}" data-t="exp">${expBar(id)}</button>
@@ -483,8 +493,8 @@ function keypad(key) {
     <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '←'].map(k => btn('key', k, { k }, 'key')).join('')}</div>
     <div class="ops">${t.ops.map(o => btn('op', OPS[o][0], { o, key }, OPS[o][1])).join('')}</div>`;
 }
-const statusPicker = (list, act, id) => `<h3>Status</h3><div class="chips">${Object.entries(STATUS).map(([s, [c]]) =>
-  `<button type="button" class="chip" style="--c:${c}" aria-pressed="${list.includes(s)}" data-act="${act}" data-id="${id}" data-s="${s}">${s}</button>`).join('')}</div>`;
+const statusPicker = (r, act, id, key) => `<h3>Status</h3><div class="chips">${Object.entries(STATUS).map(([s, [c]]) =>
+  `<button type="button" class="chip" style="--c:${c}" aria-pressed="${r.status.includes(s)}" data-act="${act}" data-id="${id}" data-s="${s}">${s}</button>`).join('')}</div>${r.status.map(s => `<div class="row spread"><span>${s}: turns left</span>${stepper('statusTurns', turnsLeft(r, s), { key, s })}</div>`).join('')}`;
 
 /** Lasting effects from special moves and items, with a way to end them. */
 const effects = (r, key) => !r.boosts.length && !r.regrow ? '' : `<h3>Effects</h3>${r.boosts.map(b => `<p class="remind"><b>${esc(b.name)}</b> ${esc(b.text)}</p>`).join('')}
@@ -498,14 +508,14 @@ const sheets = {
   fighter(s) {
     const c = S.chars[s.id], k = s.k || 'hp';
     return [`Edit ${c.name}`, `${tabs('fighterKey', k, [['hp', 'HP'], ['mp', 'MP']])}${keypad(`${k}|${s.id}`)}
-      ${statusPicker(c.status, 'heroStatus', s.id)}${effects(c, `fighter|${s.id}`)}`];
+      ${statusPicker(c, 'heroStatus', s.id, `fighter|${s.id}`)}${effects(c, `fighter|${s.id}`)}`];
   },
 
   foe(s) {
     const f = foe(s.id), e = foes[f.name];
     return [`Edit ${f.label}`, `${keypad('foe|' + s.id)}
       <div class="row">${btn('sense', e.boss ? `Sense (${Math.min(f.sense, 3)}/3)` : 'Sense', { id: s.id }, 'gold')}${btn('num', 'Max HP', { key: 'foemax|' + s.id })}${btn('removeFoe', 'Remove', { id: s.id }, 'red')}</div>
-      ${statusPicker(f.status, 'foeStatus', s.id)}${effects(f, `foe|${s.id}`)}
+      ${statusPicker(f, 'foeStatus', s.id, `foe|${s.id}`)}${effects(f, `foe|${s.id}`)}
       <details ${ui.gm ? 'open' : ''}><summary><b>Your secret notes</b></summary>
         ${foeStats(e)}
         ${e.rage ? `<p><b>Rage</b> (below half HP): 2 moves each turn. ${esc(e.rage)}</p>` : ''}
@@ -601,7 +611,7 @@ const sheets = {
         <div class="fields">${[['hp', 'HP now', c.hp], ['maxhp', 'Max HP', maxHp(id)], ['mp', 'MP now', c.mp], ['maxmp', 'Max MP', maxMp(id)]].map(([k, l, v]) =>
           `<button type="button" class="field" data-act="num" data-key="${k}|${id}"><small>${l}</small><b>${v}</b></button>`).join('')}</div>
         ${mods(id).map((m, i) => `<div class="row spread"><span>${MODS[i]}${c.addMods[i] ? ` <small class="dim">you changed it ${signed(c.addMods[i])}</small>` : ''}</span>${stepper('mod', signed(m), { id, i })}</div>`).join('')}
-        ${statusPicker(c.status, 'heroStatus', id)}
+        ${statusPicker(c, 'heroStatus', id, `fighter|${id}`)}
         <label class="field-row">Name <input data-change="name" data-id="${id}" maxlength="12" value="${esc(c.name)}"></label>
         <div class="row">${btn('toggleActive', c.active ? 'Rest at camp' : 'Join the party', { id }, c.active ? '' : 'green')}</div>`,
       gear: () => ['weapon', 'armor'].map(slot => {
@@ -709,7 +719,7 @@ function applyUse(u, id) {
 /** When a battle is over every status effect ends, just like the rules sheet says. */
 function battleOver() {
   S.foes = []; S.loot = S.expWin = S.drops = null; S.before = null; S.turn = { key: null, round: 1, acts: 0 };
-  for (const c of Object.values(S.chars)) Object.assign(c, { status: [], boosts: [], regrow: 0, alls: {} });
+  for (const c of Object.values(S.chars)) Object.assign(c, { status: [], turns: {}, boosts: [], regrow: 0, alls: {} });
   Object.assign(ui, { stack: [], action: null, tools: false });
 }
 /** Puts everything back to how it was when the first enemy appeared. Notes and the sound setting stay. */
@@ -802,9 +812,10 @@ const acts = {
   },
   mod: d => change(() => { S.chars[d.id].addMods[d.i] += +d.d; }),
   toggleActive(d) { change(() => { S.chars[d.id].active = !S.chars[d.id].active; ui.stack = []; }); },
-  heroStatus: d => change(() => toggle(S.chars[d.id].status, d.s)),
+  heroStatus: d => change(() => flipStatus(S.chars[d.id], d.s)),
+  statusTurns: d => change(() => { const r = who(d.key).ref, n = turnsLeft(r, d.s) + +d.d; if (n < 1) endStatus(r, d.s); else r.turns = { ...r.turns, [d.s]: Math.min(9, n) }; }),
   clearEffects: d => change(() => { const w = who(d.key); w.ref.boosts = []; w.ref.regrow = 0; }),
-  foeStatus: d => change(() => toggle(foe(d.id).status, d.s)),
+  foeStatus: d => change(() => flipStatus(foe(d.id), d.s)),
   teach: () => open('teach'),
   addSkill() {
     const number = q => clamp(Math.floor(+$(q).value) || 0, 0, 999), s = current(), list = S.skills;
@@ -920,6 +931,7 @@ const acts = {
   newGame: () => open('confirm', { title: 'Start a new game?', text: 'Levels, gear, gil and notes all go back to the start. You can tap undo right after if you change your mind.', yes: 'Start over', run: () => { swapGame(newGame()); } }),
   yes: () => current().run(),
 };
+const flipStatus = (r, s) => r.status.includes(s) ? endStatus(r, s) : giveStatus(r, s);
 const toggle = (list, x) => list.includes(x) ? list.splice(list.indexOf(x), 1) : list.push(x);
 
 const changes = {

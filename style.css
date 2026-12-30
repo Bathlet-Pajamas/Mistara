@@ -148,7 +148,7 @@ input[type=checkbox]:checked { background: var(--green); box-shadow: inset 0 0 0
 .queue { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; } .queue small { margin-left: auto; color: var(--soft); }
 .queue button { padding: 3px; border-radius: 5px; border: 2px solid transparent; opacity: .6; } .queue .px { width: 28px; height: 28px; } .queue .now { opacity: 1; background: #17113f; border-color: var(--gold); }
 .now-row, .turnbar.aim { display: flex; align-items: center; gap: 8px; } .now-row { margin-top: 6px; } .now-row p, .aim p { flex: 1; }
-.turnbar strong { display: block; font-size: 20px; color: var(--c, var(--gold)); overflow-wrap: anywhere; } .turnbar p span { display: block; font-size: 14px; } .turnbar > .btn.small { margin: 8px 8px 0 0; }
+.turnbar strong { display: block; font-size: 20px; color: var(--c, var(--gold)); overflow-wrap: anywhere; } .turnbar p span { display: block; font-size: 14px; } .news { margin-top: 8px; padding-top: 6px; border-top: 2px solid var(--edge2); font: 15px/1.4 var(--plain); } .news p { margin: 0; }
 .aim { min-height: 98px; } .aim p span { font-size: 20px; animation: blink 1s steps(2) infinite; } .aim strong { font-size: 16px; } @keyframes blink { 50% { opacity: .45; } }
 .foe, .fighter { position: relative; }
 .pointer { color: var(--gold); font-size: 24px; line-height: 1; height: 0; position: relative; top: -14px; z-index: 1; text-shadow: 2px 0 #120c30, -2px 0 #120c30, 0 3px #120c30, 0 -2px #120c30; animation: bob .8s steps(2) infinite; }

@@ -27,14 +27,38 @@ function turnKey() {
   return list.includes(S.turn.key) && upright(S.turn.key) ? S.turn.key : list.find(upright);
 }
 function nextTurn() {
-  const list = order_(), at = Math.max(0, list.indexOf(S.turn.key ?? turnKey()));
-  for (let i = 1; i <= list.length; i++) {
+  const list = order_(), from = S.turn.key ?? turnKey(), at = Math.max(0, list.indexOf(from));
+  S.turn.news = []; S.turn.ticks = {}; S.turn.acts = 0;
+  if (list.includes(from) && upright(from)) closeTurn(who(from));
+  for (let i = 1; i <= list.length * 12; i++) { // skipped turns can go around the table more than once
     const key = list[(at + i) % list.length];
+    if (allDown() || !heroKeys().some(upright)) break;
+    if ((at + i) % list.length === 0) S.turn.round++;
     if (!upright(key)) continue;
-    if (at + i >= list.length) S.turn.round++;
     S.turn.key = key;
-    S.turn.acts = 0;
-    return;
+    if (openTurn(who(key))) return;
+    if (upright(key)) closeTurn(who(key));
+  }
+}
+/** The start of a turn: Regrow, Poison, then Stun and Sleep. Says if this fighter can move. What happened goes in S.turn.news. */
+function openTurn(w) {
+  const r = w.ref, say = t => S.turn.news.push(t), has = s => r.status.includes(s), count = s => { r.turns = { ...r.turns, [s]: turnsLeft(r, s) - 1 }; if (r.turns[s] < 1) endStatus(r, s); };
+  const hp = by => { const was = r.hp; r.hp = by < 0 ? Math.max(0, was + by) : Math.max(was, Math.min(w.max, was + by)); S.turn.ticks[w.key] = (S.turn.ticks[w.key] || 0) + r.hp - was; return Math.abs(r.hp - was); };
+  if (r.regrow) { const n = hp(10); r.regrow--; say(`Regrow heals ${w.name}: +${n} HP.`); }
+  if (has('Poison')) {
+    say(`Poison hurts ${w.name}: -${hp(-poisonHurt(w))} HP.`); count('Poison');
+    if (!r.hp) { r.status = []; say(`${w.name} is knocked out!`); return false; }
+    if (!has('Poison')) say(`${owner(w.name)} Poison is gone.`);
+  }
+  if (has('Stun')) { count('Stun'); say(`${w.name} is Stunned and skips a turn.`); return false; }
+  if (has('Sleep')) { count('Sleep'); say(`${w.name} is asleep and skips a turn.${has('Sleep') ? '' : ' Next turn: awake!'}`); return false; }
+  return true;
+}
+/** The end of a turn: Blind, Silence and Frog have one turn less to go. */
+function closeTurn(w) {
+  for (const s of ['Blind', 'Silence', 'Frog']) if (w.ref.status.includes(s)) {
+    const n = turnsLeft(w.ref, s) - 1;
+    if (n > 0) w.ref.turns = { ...w.ref.turns, [s]: n }; else { endStatus(w.ref, s); S.turn.news.push(`${owner(w.name)} ${s} is gone.`); }
   }
 }
 /** Called when a move is over. Moves made out of turn (like a boss striking back) don't move the turn on. */
@@ -42,6 +66,7 @@ function endAction(a, wasTurn) {
   const w = who(a.actor);
   w.ref.boosts = w.ref.boosts.filter(b => b.keep);
   if (a.boost) w.ref.boosts.push(a.boost);
+  S.turn.ticks = {};
   if (a.actor !== wasTurn) return;
   S.turn.key = a.actor;
   if (raging(w) && !S.turn.acts) S.turn.acts = 1; else nextTurn();
@@ -169,12 +194,15 @@ function finish(a, fn, sound) {
   play(sound);
   const only = a.targets.length === 1 && a.targets[0] !== a.actor ? ` on ${who(a.targets[0]).name}` : '';
   banner({ title: `${a.name}!`, sub: a.kind === 'note' ? a.text : `${who(a.actor).name} uses it${only}`, color: moveColor(a), art: a.item ? thingImg(a.item).replace('icon', 'big') : who(a.actor).pic('big jump'), fx: a.kind === 'use' ? 'rise' : 'burst', time: a.kind === 'note' ? 2600 : 1700 });
-  setTimeout(() => showChanges(before, won), 1000);
+  const { ticks } = S.turn;
+  setTimeout(() => showChanges(before, won, ticks), 1000);
 }
-function showChanges(before, won) {
+/** Shows who lost or gained HP. Poison and Regrow from the start of a turn come as a number of their own. */
+function showChanges(before, won, ticks = {}) {
   for (const k in before) {
-    const diff = (who(k)?.ref.hp ?? before[k]) - before[k];
+    const tick = ticks[k] || 0, diff = (who(k)?.ref.hp ?? before[k]) - before[k] - tick;
     if (diff) float(k, signed(diff), diff < 0 ? 'red' : 'green');
+    if (tick) setTimeout(() => float(k, signed(tick), tick < 0 ? 'red' : 'green'), diff ? 900 : 0);
   }
   if (!won && allDown()) victory();
 }
@@ -240,7 +268,7 @@ function work(a) {
     if (trick === 'none') { n = 0; times.push([`${from} blocks it!`, 0]); }
     if (trick === 'absorb') { heal = true; times.push([`${from} soaks it up!`, 1]); }
     n = Math.max(0, n + a.adj);
-    const proof = !t.hero && t.e.boss && BOSS_PROOF.includes(a.status);
+    const proof = !t.hero && t.e.boss && BOSS_PROOF.includes(a.status) || (t.ref.boosts || []).some(b => b.name === 'Vaccine');
     return { t, minus, times, heal, total: n, status: a.status && a.roll % 2 === 0 ? a.status : '', proof };
   });
   return { start, attack, targets };
@@ -265,7 +293,7 @@ function land(a) {
           if (total) c.status = c.status.filter(s => s !== 'Sleep'); // a hit wakes you up
         }
       }
-      if (status && a.statusOn && !proof && c.hp > 0 && !c.status.includes(status)) c.status.push(status);
+      if (status && a.statusOn && !proof && c.hp > 0) giveStatus(c, status);
       if (c.hp <= 0) c.status = [];
     }
     if (a.wakes) for (const k of heroKeys()) if (!upright(k)) who(k).ref.hp = Math.max(1, Math.floor(who(k).max / 2));
@@ -283,7 +311,7 @@ function land(a) {
     sparks(box, a.element, ELEMENT[a.element]);
     setTimeout(() => box.remove(), 1900);
   }
-  showChanges(before, won);
+  showChanges(before, won, more ? {} : S.turn.ticks);
   if (a.kind === 'trick') toast(works ? `It worked! ${a.status}!` : 'It didn\'t work!');
   else if (targets.every(x => !x.total)) toast('No damage!');
   if (!more) return;
@@ -301,7 +329,7 @@ function battleScreen() {
   const cls = k => `${k === now ? ' turn' : ''}${aiming ? a.options.includes(k) ? ' can' : ' faded' : ''}${aiming && a.targets.includes(k) ? ' picked' : ''}`;
   const tap = k => `data-act="${aiming ? 'aim' : 'act'}" data-key="${k}" data-fx="${k}"`;
   const point = k => (aiming ? a.options.includes(k) : k === now) ? '<span class="pointer">▼</span>' : '';
-  const extras = r => statusTags(r.status) + (r.regrow ? '<span class="tag" style="--c:#b6e05c">Regrow</span>' : '') + (r.boosts || []).map(b => `<span class="tag" style="--c:#fff">${esc(b.name)}</span>`).join('');
+  const extras = r => statusTags(r) + (r.regrow ? `<span class="tag" style="--c:#b6e05c">Regrow ${r.regrow}</span>` : '') + (r.boosts || []).map(b => `<span class="tag" style="--c:#fff">${esc(b.name)}</span>`).join('');
   return `${turnBar(now, aiming && a)}
     <section class="scene win" style="background-image:url(${scene(S.scene, true)})">
       ${S.foes.length ? `<div class="foes n${Math.min(S.foes.length, 4)}">${S.foes.map(f => {
@@ -330,12 +358,12 @@ function turnBar(now, aiming) {
     const left = aiming.count - aiming.targets.length;
     return `<section class="win turnbar aim"><p><strong>${esc(aiming.name)}</strong><span>${left > 1 ? `Pick ${left} targets!` : 'Pick a target!'}</span></p>${hasAll(aiming) ? btn('castAll', `Everyone!<br><small>All ×${allLeft(who(aiming.actor).id, aiming.line, aiming.tier)}</small>`, {}, `gold${allLeft(who(aiming.actor).id, aiming.line, aiming.tier) ? '' : ' off'}`) : ''}${btn('cancel', 'Cancel')}</section>`;
   }
-  const w = who(now), hints = w.ref.status.filter(s => s !== 'Poison').map(s => `${s}: ${STATUS[s][1]}`);
+  const w = who(now), hints = w.ref.status.map(s => `${s}: ${STATUS[s][1]}`);
   return `<section class="win turnbar" style="--c:${w.color}">
     <div class="queue">${order_().filter(upright).map(k => `<button type="button" class="${k === now ? 'now' : ''}" data-act="setTurn" data-key="${k}" aria-label="Make it ${esc(who(k).name)}'s turn">${who(k).pic()}</button>`).join('')}<small>Round ${S.turn.round}</small></div>
     <div class="now-row"><p><strong>${esc(owner(w.name))} turn</strong>${S.turn.acts ? '<span>Rage! One more move.</span>' : ''}${hints.map(h => `<span>${esc(h)}</span>`).join('')}</p>
       ${btn('act', 'Go!', { key: now }, 'gold')}${btn('skip', 'Next turn')}</div>
-    ${w.ref.status.includes('Poison') ? btn('tick', `Poison: lose ${poisonHurt(w)} HP`, { k: 'poison' }, 'small') : ''}${w.ref.regrow ? btn('tick', `Regrow: heal 10 HP (${w.ref.regrow} left)`, { k: 'regrow' }, 'small green') : ''}</section>`;
+    ${(S.turn.news || []).length ? `<div class="news" role="status">${S.turn.news.map(t => `<p>${esc(t)}</p>`).join('')}</div>` : ''}</section>`;
 }
 
 /* ---------- Pop-ups ---------- */
@@ -351,7 +379,7 @@ const battleSheets = {
     const edit = `<div class="row edit-row">${btn('edit', 'Edit', { key }, 'small')}</div>`;
     if (w.ref.hp <= 0) return [w.name, `<p class="empty">Knocked out!</p>${edit}`];
     const count = kind => moves.filter(([m]) => m[1] === kind).length;
-    return [w.name, `<div class="hero-head" style="--c:${w.color}"><span class="stage">${w.pic('bob')}</span>${statusTags(w.ref.status)}</div>
+    return [w.name, `<div class="hero-head" style="--c:${w.color}"><span class="stage">${w.pic('bob')}</span>${statusTags(w.ref)}</div>
       <div class="tiles">${w.hero
         ? tile('attack', `Attack ${elementsIn(w.id, 'weapon').map(orb).join('')}`, byName[w.ref.weapon] ? thingImg(w.ref.weapon) : img(GEAR_ICON[w.id], HERO[w.id], '#fff'), { key }) + tile('list', 'Magic', img('star', '#b06bff'), { key, t: 'magic' }) + tile('list', 'Item', thingImg('Potion'), { key, t: 'items' }) + tile('senseGo', 'Sense', img('gem', '#57c7ff'), { key }) + (summonsOf(w.id).length ? tile('list', 'Summon', summonImg(summonsOf(w.id).at(-1)), { key, t: 'summons' }) : '')
         : tile('list', 'Attack', img('sword', '#fff'), { key, t: 'moves', k: 'PHY' }) + tile('list', 'Magic', img('star', '#b06bff'), { key, t: 'moves', k: 'MAG' }) + (count('') ? tile('list', 'Special', img('gem', '#ff7ab8'), { key, t: 'moves', k: '' }) : '')}</div>${edit}`];
@@ -476,16 +504,11 @@ const battleActs = {
   tools() { ui.tools = !ui.tools; render(); },
   act(d) { if (S.foes.length && !allDown()) open('act', { key: d.key }); else battleActs.edit(d); },
   edit(d) { const [type, id] = d.key.split('|'); open(type, { id, digits: '' }); },
-  setTurn: d => change(() => { S.turn.key = d.key; S.turn.acts = 0; }),
-  skip: () => change(() => { S.turn.key = turnKey(); const w = who(S.turn.key); w.ref.boosts = w.ref.boosts.filter(b => b.keep); nextTurn(); }),
-  tick(d) {
-    const k = turnKey(), w = who(k), won = allDown(), was = w.ref.hp;
-    change(() => {
-      if (d.k === 'poison') { w.ref.hp = Math.max(0, w.ref.hp - poisonHurt(w)); if (!w.ref.hp) { S.turn.key = k; nextTurn(); } }
-      else { w.ref.hp = Math.max(w.ref.hp, Math.min(w.max, w.ref.hp + 10)); w.ref.regrow--; }
-    });
-    play(d.k === 'poison' ? 'hurt' : 'heal');
-    showChanges({ [k]: was }, won);
+  setTurn: d => change(() => Object.assign(S.turn, { key: d.key, acts: 0, news: [] })),
+  skip() {
+    const before = Object.fromEntries(order_().map(k => [k, who(k).ref.hp])), won = allDown();
+    change(() => { S.turn.key = turnKey(); const w = who(S.turn.key); w.ref.boosts = w.ref.boosts.filter(b => b.keep); nextTurn(); });
+    showChanges(before, won, S.turn.ticks);
   },
   list(d) {
     if (d.t === 'magic' || d.t === 'summons' || d.k === 'MAG') if (gagged(who(d.key))) return;
