@@ -470,6 +470,7 @@ const screens = {
   menu() {
     return `<h2 class="title">${img('book', '#8f4fd0', '#ffd23f', 'icon')}Menu</h2>
       <section class="win pad"><h3>Monster compendium</h3><p class="small-text">Every monster and boss, with its stats, attacks and secrets. For the game master's eyes!</p><div class="row">${btn('book', 'Open the book', {}, 'gold wide')}</div></section>
+      <section class="win pad"><h3>Secret notes</h3><p class="small-text">Plan the story ahead of time. Only the game master knows the password!</p><div class="row">${btn('dm', 'Unlock the notes', {}, 'wide')}</div></section>
       <section class="win pad"><h3>Notes</h3><textarea id="notes" data-change="notes" rows="9" aria-label="Notes" placeholder="Quests, secrets, who said what...">${esc(S.notes)}</textarea></section>
       <section class="win pad"><h3>Save slots</h3>${SLOTS.map(slotRow).join('')}</section>
       <section class="win pad"><h3>Magic book</h3>${D.spells.map(l => `<details><summary>${orb(l.line)}<b>${l.line}</b><small>${esc(l.note)}</small></summary>
@@ -606,6 +607,7 @@ const sheets = {
   ...orbSheets,
   ...bookSheets,
   ...chestSheets,
+  ...dmSheets,
 
   confirm: s => [s.title, `<p>${esc(s.text)}</p><div class="row">${btn('close', s.no || 'Cancel')}${btn('yes', s.yes, {}, 'red')}</div>`],
 
@@ -762,6 +764,7 @@ const acts = {
   ...orbActs,
   ...bookActs,
   ...chestActs,
+  ...dmActs,
   tab(d) {
     if (S.foes.length && d.v !== 'battle') { // no wandering off in the middle of a fight
       play('no');
@@ -785,6 +788,7 @@ const acts = {
     const s = current();
     s.digits = d.k === 'C' ? '' : d.k === '←' ? (s.digits || '').slice(0, -1) : ((s.digits || '') + d.k).replace(/^0+(?=\d)/, '').slice(0, 5);
     render();
+    if (s.type === 'dmLock') dmTry(s);
   },
   op(d) {
     const s = current(), t = target(d.key), n = +(s.digits || 0), was = t.get(), [, , dir] = OPS[d.o];
@@ -918,7 +922,7 @@ const acts = {
 
   backup() {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...S, dmNotes: dmNotes() })], { type: 'application/json' }));
     a.download = `mistara-save-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -985,7 +989,10 @@ $('#file').addEventListener('change', async e => {
   e.target.value = '';
   if (!file) return;
   try {
-    const loaded = fixSave(JSON.parse(await file.text()));
+    const raw = JSON.parse(await file.text()), secret = raw?.dmNotes;
+    if (raw) delete raw.dmNotes; // these are kept apart from the game
+    const loaded = fixSave(raw);
+    dmMerge(secret);
     swapGame(loaded);
     toast('Backup loaded!');
   } catch { play('no'); toast("That isn't a Mistara backup file"); }
