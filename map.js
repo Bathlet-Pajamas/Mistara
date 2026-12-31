@@ -236,12 +236,69 @@ const MAP_MOST = 5;
 
 function mapScreen() {
   const spot = (x, y) => `left:${x / WORLD_W * 100}%;top:${y / WORLD_H * 100}%`;
-  return `<div class="map-page"><div class="map-top"><h2>World Map</h2>${btn('mapZoom', '-', { d: -1 }, 'sq" aria-label="Zoom out')}${btn('mapZoom', '+', { d: 1 }, 'sq" aria-label="Zoom in')}</div>
+  return `<div class="map-page"><div class="map-top"><h2>World Map</h2>${btn('toggleShip', S.ship.on ? 'Ship' : '', {}, S.ship.on ? 'blank on" aria-pressed="true' : 'blank" aria-label="A button with nothing on it')}${btn('mapZoom', '-', { d: -1 }, 'sq" aria-label="Zoom out')}${btn('mapZoom', '+', { d: 1 }, 'sq" aria-label="Zoom in')}</div>
     <div class="map-box"><div class="world">
       ${LANDS.filter(l => l.name).map(l => `<span class="land" style="${spot(...l.label)}">${l.name}</span>`).join('')}<span class="land sea" style="${spot(140, 150)}">The<br>Great<br>Ocean</span>
       ${PLACES.map(p => `<button type="button" class="spot${p.reactor ? ' reactor' : ''}" style="${spot(p.x, p.y)}" data-act="place" data-id="${p.id}" aria-label="${esc(p.name)}">${p.reactor || ''}</button>`).join('')}
-    </div></div><p class="dim map-tip">Tap a dot to see what is there. Green numbers are the reactors.</p></div>`;
+      ${S.ship.on ? `<button type="button" class="airship" style="${spot(S.ship.x, S.ship.y)}" data-act="airship" aria-label="The Highwind"><img src="highwind/icon.png" alt="" draggable="false"></button>` : ''}
+    </div></div><p class="dim map-tip">Tap a dot to see what is there. Green numbers are the reactors.${S.ship.on ? ' Drag the airship to fly it!' : ''}</p></div>`;
 }
+/* ---------- The Highwind ----------
+   S.ship is {on: showing or hidden, x, y}. The pictures in highwind/ are painted by art_preview/highwind.py. */
+/** The button with nothing on it brings the ship in and then says Ship. Press it again to hide the ship. */
+function toggleShip() {
+  S.ship.on = !S.ship.on;
+  if (!S.ship.on) { store(); play('tap'); render(); return; }
+  mapView.zoom = 0; // show the whole world, so nobody misses it
+  store(); play('win'); render(); toast('An airship appears!');
+  $('.airship').classList.add('arrive');
+}
+const shipSheet = () => ['The Highwind', `<div class="highwind" role="img" aria-label="The Highwind takes off from the sea and flies up into the clouds">
+    <div class="back"><i class="waves"></i></div><div class="rise far"><i class="puffs"></i></div>
+    <div class="climb"><div class="sail"><i class="spray"></i><img src="highwind/ship.png" alt=""><i class="prop far"></i><i class="prop"></i><img class="waterline" src="highwind/float.png" alt=""></div></div>
+    <div class="rise pass"><i class="puffs"></i></div><div class="rise"><i class="puffs"></i></div></div>
+  <div class="row">${btn('close', 'Back to the map', {}, 'gold wide')}</div>`];
+/** Drag the ship to fly it, tap it to see the big picture. It is saved where it is let go. */
+function readyShip(box, world) {
+  const ship = $('.airship');
+  if (!ship) return;
+  let hold = null, moved = false;
+  const put = (x, y) => { ship.style.left = `${x / WORLD_W * 100}%`; ship.style.top = `${y / WORLD_H * 100}%`; };
+  const follow = () => {
+    const a = world.getBoundingClientRect();
+    hold.at = [clamp((hold.x - hold.dx - a.left) / mapView.now, 8, WORLD_W - 8), clamp((hold.y - hold.dy - a.top) / mapView.now, 8, WORLD_H - 8)];
+    put(...hold.at);
+  };
+  const push = () => { // near the edge of a zoomed-in map, the map slides along
+    if (!hold || !ship.isConnected) return;
+    const r = box.getBoundingClientRect(), pull = (p, lo, hi) => p < lo + 34 ? -3 : p > hi - 34 ? 3 : 0;
+    if (moved) { box.scrollLeft += pull(hold.x, r.left, r.right); box.scrollTop += pull(hold.y, r.top, r.bottom); follow(); }
+    requestAnimationFrame(push);
+  };
+  ship.addEventListener('pointerdown', e => {
+    e.stopPropagation();
+    if (hold || e.button) return;
+    const r = ship.getBoundingClientRect();
+    moved = false; ship.classList.remove('arrive'); ship.setPointerCapture(e.pointerId);
+    hold = { id: e.pointerId, x: e.clientX, y: e.clientY, from: [e.clientX, e.clientY], dx: e.clientX - r.left - r.width / 2, dy: e.clientY - r.top - r.height / 2 };
+    requestAnimationFrame(push);
+  });
+  ship.addEventListener('pointermove', e => {
+    if (e.pointerId !== hold?.id) return;
+    hold.x = e.clientX; hold.y = e.clientY;
+    if (!moved && Math.hypot(e.clientX - hold.from[0], e.clientY - hold.from[1]) > 6) { moved = true; ship.classList.add('held'); }
+    if (moved) follow();
+  });
+  const drop = keep => e => {
+    if (e.pointerId !== hold?.id) return;
+    const at = hold.at; hold = null; ship.classList.remove('held');
+    if (moved && keep && at) { [S.ship.x, S.ship.y] = at.map(n => Math.round(n * 10) / 10); store(); play('tap'); }
+    put(S.ship.x, S.ship.y);
+  };
+  ship.addEventListener('pointerup', drop(true)); ship.addEventListener('pointercancel', drop(false));
+  ship.addEventListener('click', e => { if (moved && e.detail) e.stopPropagation(); moved = false; }); // letting go after a drag is not a tap
+}
+
 function placeSheet({ id }) {
   const p = PLACES.find(q => q.id === id);
   return [p.name, `<img class="px place-pic" src="${scene(p.pic)}" alt=""><p class="place-land">${esc(p.land)}</p><p class="place-text">${esc(p.text)}</p><div class="row">${btn('close', 'Back to the map', {}, 'gold wide')}</div>`];
@@ -281,9 +338,11 @@ function readyMap() {
   box.scrollLeft = mapView.x; box.scrollTop = mapView.y;
   new ResizeObserver(() => { if (box.isConnected) size(); }).observe(box);
 
+  readyShip(box, world);
+
   let dragged = false, from = null, pinch = null;
   box.addEventListener('click', e => {
-    if (e.target.closest('.spot') || dragged) return; // a dot picked with the keyboard is handled like any button
+    if (e.target.closest('.spot, .airship') || dragged) return; // a dot picked with the keyboard is handled like any button
     const a = world.getBoundingClientRect(), p = placeNear((e.clientX - a.left) / mapView.now, (e.clientY - a.top) / mapView.now, mapView.now);
     if (p) acts.place({ id: p.id });
   });

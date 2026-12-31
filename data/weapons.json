@@ -57,5 +57,19 @@
   {"name": "Prism Staff", "who": "aeris", "phy": 5, "mag": 12, "slots": "PP", "cost": 590},
   {"name": "Fairy Tale", "who": "aeris", "phy": 6, "mag": 13, "slots": "SSSSSSS", "cost": 680},
   {"name": "Aurora Rod", "who": "aeris", "phy": 6, "mag": 15, "slots": "PPS", "cost": 730},
-  {"name": "Princess Guard", "who": "aeris", "phy": 7, "mag": 16, "slots": "PPPS", "cost": 1000}
+  {"name": "Princess Guard", "who": "aeris", "phy": 7, "mag": 16, "slots": "PPPS", "cost": 1000},
+  {"name": "Spear", "who": "cid", "phy": 1, "mag": 1, "slots": "P", "cost": 0},
+  {"name": "Slash Lance", "who": "cid", "phy": 2, "mag": 2, "slots": "PS", "cost": 250},
+  {"name": "Viper Halberd", "who": "cid", "phy": 3, "mag": 3, "slots": "SSSS", "cost": 380},
+  {"name": "Mop", "who": "cid", "phy": 4, "mag": 4, "slots": "", "cost": 420},
+  {"name": "Trident", "who": "cid", "phy": 5, "mag": 5, "slots": "SSSSSS", "cost": 460},
+  {"name": "Dragoon Lance", "who": "cid", "phy": 6, "mag": 6, "slots": "SSSSSSSS", "cost": 500},
+  {"name": "Javelin", "who": "cid", "phy": 7, "mag": 7, "slots": "PS", "cost": 540},
+  {"name": "Mast Ax", "who": "cid", "phy": 8, "mag": 8, "slots": "PSS", "cost": 550},
+  {"name": "Partisan", "who": "cid", "phy": 9, "mag": 9, "slots": "PPP", "cost": 580},
+  {"name": "Scimitar", "who": "cid", "phy": 10, "mag": 10, "slots": "P", "cost": 630},
+  {"name": "Grow Lance", "who": "cid", "phy": 11, "mag": 11, "slots": "PPP", "cost": 750},
+  {"name": "Flayer", "who": "cid", "phy": 12, "mag": 12, "slots": "SSSSSS", "cost": 760},
+  {"name": "Spirit Lance", "who": "cid", "phy": 13, "mag": 13, "slots": "PP", "cost": 790},
+  {"name": "Venus Gospel", "who": "cid", "phy": 14, "mag": 14, "slots": "PPPP", "cost": 1000}
 ]

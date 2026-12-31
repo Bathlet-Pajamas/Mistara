@@ -13,9 +13,9 @@ const SUPPORT = {
   All: { max: 5, note: 'Lets a linked magic reach everyone.', level: n => `Level ${n}: ${n} ${n === 1 ? 'use' : 'uses'} each battle` },
   Elemental: { max: 2, note: 'Puts a linked energy into your weapon or armor.', level: n => `Level ${n}: armor ${n === 1 ? 'halves' : 'soaks up'} the energy` },
 };
-const HERO = { hero: '#ffd23f', tifa: '#ff5d6e', barret: '#58cf6b', aeris: '#ff9ad5' };
-const HERO_ART = { hero: ['#3d6bff', '#ffd23f'], tifa: ['#ffffff', '#ff4f5e'], barret: ['#4f9a55', '#ffd23f'], aeris: ['#ff86b8', '#ff4f5e'] };
-const GEAR_ICON = { hero: 'sword', tifa: 'glove', barret: 'gun', aeris: 'rod' };
+const HERO = { hero: '#ffd23f', tifa: '#ff5d6e', barret: '#58cf6b', aeris: '#ff9ad5', cid: '#5cc8ff' };
+const HERO_ART = { hero: ['#3d6bff', '#ffd23f'], tifa: ['#ffffff', '#ff4f5e'], barret: ['#4f9a55', '#ffd23f'], aeris: ['#ff86b8', '#ff4f5e'], cid: ['#3d7fd0', '#ffd23f'] };
+const GEAR_ICON = { hero: 'sword', tifa: 'glove', barret: 'gun', aeris: 'rod', cid: 'spear' };
 const MODS = ['PHY ATK', 'MAG ATK', 'PHY DEF', 'MAG DEF'];
 const MAX_LEVEL = 15, START_GEAR_SELL = 5;
 
@@ -38,7 +38,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function newGame() {
   return {
     version: 1, game: newId(), gil: 50, notes: '', sound: true, music: true, volume: 50, hideOut: true, scene: 'Meadow', prices: {}, foes: [], loot: null, expWin: null, drops: null, before: null, hitOn: 3, dice: { hit: { sides: 6, count: 1 }, damage: { sides: 20, count: 1 }, gil: { sides: 20, count: 1 }, surprises: { sides: 6, count: 1 }, any: { sides: 20, count: 1 } }, d20: true, nextId: 1, turn: { key: null, round: 1, acts: 0 },
-    chest: { on: ['heal'], who: [], armor: false, qty: 2, money: false, gil: 0 }, orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(),
+    chest: { on: ['heal'], who: [], armor: false, qty: 2, money: false, gil: 0 }, orbs: {}, nextOrb: 1, skills: [], orbStock: firstStock(), ship: { on: false, x: 142, y: 268 },
     bag: { Potion: 3, Antidote: 1, 'Phoenix Down': 1 },
     stock: Object.fromEntries(Object.values(byName).filter(x => x.cost &&
       x.cost <= { item: 15, weapon: 250, armor: 200 }[x.cat]).map(x => [x.name, true])),
@@ -48,6 +48,16 @@ function newGame() {
     }])),
   };
 }
+/** A hero who is newer than the save waits at camp, at about the level of the team, and the shop gets the cheaper weapons for them. */
+function welcome(base, out, old) {
+  const all = Object.values(old.chars), on = all.filter(c => c.active), team = on.length ? on : all;
+  for (const id in base.chars) if (!old.chars[id] && team.length) {
+    const level = clamp(Math.floor(team.reduce((n, c) => n + (c.level || 1), 0) / team.length), 1, MAX_LEVEL), { hp, mp } = D.characters.find(c => c.id === id).levels[level - 1];
+    Object.assign(out.chars[id], { active: false, level, hp, mp });
+    out.stock = { ...out.stock };
+    for (const w of D.weapons) if (w.who === id && base.stock[w.name]) out.stock[w.name] = true;
+  }
+}
 /** Old saves and backups get any newer fields filled in. */
 function fixSave(old) {
   if (!old || typeof old !== 'object' || !old.chars || typeof old.bag !== 'object') throw new Error('Not a save file');
@@ -55,9 +65,11 @@ function fixSave(old) {
   const base = newGame();
   const out = { ...base, ...old, chars: {} };
   for (const id in base.chars) out.chars[id] = { ...base.chars[id], ...old.chars[id] };
+  welcome(base, out, old);
   out.foes = (old.foes || []).filter(f => foes[f.name]).map(f => ({ boosts: [], ...f }));
   out.dice = { ...base.dice, ...old.dice };
   out.chest = { ...base.chest, ...old.chest };
+  out.ship = { ...base.ship, ...old.ship };
   if (!old.d20) out.dice = { ...out.dice, damage: { sides: 20, count: 1 } }; // damage is a D20 now; it can still be changed
   out.before = old.before ? fixSave(old.before) : null;
   out.drops = old.drops ? old.drops.filter(n => byName[n]) : null;
@@ -509,6 +521,7 @@ const sheets = {
   num: s => [target(s.key).title, keypad(s.key)],
 
   place: s => placeSheet(s),
+  airship: () => shipSheet(),
 
   fighter(s) {
     const c = S.chars[s.id], k = s.k || 'hp';
@@ -774,12 +787,15 @@ const acts = {
   },
   close() { close(); },
   place(d) { play('tap'); open('place', { id: d.id }); },
+  toggleShip() { toggleShip(); },
+  airship() { play('tap'); open('airship'); },
   mapZoom(d) { play('tap'); zoomMap(mapView.now * (d.d > 0 ? 1.6 : 1 / 1.6)); },
   undo() {
     if (!undo.length) return;
-    const { notes, sound, music, volume, game } = S;
+    const { notes, sound, music, volume, game, ship } = S;
     S = Object.assign(JSON.parse(undo.pop()), { sound, music, volume });
     if (notes && S.game === game) S.notes = notes; // undo never throws away typed notes
+    if (S.game === game) S.ship = ship; // and the airship stays where it was dropped
     ui.stack = []; ui.action = null;
     store(); render(); toast('Undone!');
   },

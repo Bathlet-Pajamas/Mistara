@@ -48,6 +48,7 @@ const ICONS = {
   glove: '.kkkkk..|kakakak.|kakakak.|kaaaaakk|kaaaaaak|.kaaaak.|.kwwwk..|.kkkkk..',
   gun: '........|kkkkkkk.|kggggggk|kkkkkggk|..kakgk.|..kkaak.|...kaak.|...kkkk.',
   rod: '.....kkk|....kaak|....kaak|....kkk.|...kmk..|..kmk...|.kmk....|.kk.....',
+  spear: '....kkkk|....kwwk|...kwgwk|...kkgkk|..kmkkk.|.kmk....|kmk.....|kk......',
   shield: 'kkkkkkkk|kaaccaak|kaaccaak|kcccccck|kaaccaak|.kaccak.|..kaak..|...kk...',
   coin: '..kkkk..|.kyyyyk.|kywwyyyk|kywyyook|kyyyyook|kyyyoook|.kooook.|..kkkk..',
   book: 'kkkkkkk.|kaaaakwk|kayyakwk|kayyakwk|kaaaakwk|kkkkkkwk|.kwwwwwk|..kkkkkk',
